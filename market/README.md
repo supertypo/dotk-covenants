@@ -3,8 +3,8 @@
 The sale escrow of the dotk market, which sells `.k` names of the [dotk.name](https://dotk.name)
 registry on Kaspa, and a verifier that proves the listings that the market serves.
 
-`sil/dotk_listing.v2.sil` holds one listed name until a buyer pays the price, the seller cancels,
-or the listing's window passes. `sil/dotk_listing.v2.json` is the source compiled. Every listing
+`sil/dotk_listing.v3.sil` holds one listed name until a buyer pays the price, the seller cancels,
+or the listing's window passes. `sil/dotk_listing.v3.json` is the source compiled. Every listing
 runs this template with its own terms in the state. [GUIDE.md](GUIDE.md) tells a venue how to open
 listings, and how to buy, cancel and expire them.
 
@@ -26,8 +26,9 @@ whole repository. It proves four facts:
 2. The escrow source compiles to the published template, whose hash this repository pins.
 3. The terms of every listing rebuild to its escrow. The terms are ones that a buy can pass, and
    every address and hash that the market serves for the listing is the one that the terms give.
-4. Every listing's deed sits in its escrow on chain, and every reserve that the market serves
-   exists with the DAA score that the expiry counts from.
+4. Every listing's deed sits in its escrow on chain. Every reserve that the market serves exists
+   with exactly 1 KAS, at output 1 of the listing transaction, with the DAA score that the expiry
+   counts from.
 
 The escrow's hash commits to every term, so a deed that the node shows at that escrow proves the
 served terms exactly. The verifier reads the listings from the dotk market API and checks each
