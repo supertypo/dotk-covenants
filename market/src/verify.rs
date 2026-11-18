@@ -124,6 +124,7 @@ pub fn probe(served: &[api::Listing], t: &Template, r: &Registry, network: &Netw
     let mut names = std::collections::HashSet::new();
     for l in served {
         ensure!(names.insert(l.name.as_str()), "the API serves two listings of {}", l.name);
+        ensure!(l.version <= VERSION && l.version >= 1, "the API serves {} under version {}, which no escrow has", l.name, l.version);
         if l.version != VERSION {
             other_versions += 1;
             continue;
@@ -162,9 +163,9 @@ impl Probe {
 
     /// The listings whose deed or reserve the node does not show as served.
     ///
-    /// The deed must sit at output 0 of the served listing transaction, because `expire` takes
-    /// only the reserve beside it. While the escrow holds the deed, no entrypoint has spent that
-    /// reserve, so a reserve that the API leaves out must be absent on chain too.
+    /// The deed must sit at output 0 of the served listing transaction, and the reserve beside it at
+    /// output 1. `expire` and the cancel that returns it take only that reserve, and while the
+    /// escrow holds the deed, no entrypoint has spent it. The market serves no listing without it.
     pub fn missing(&self, found: &Found, r: &Registry) -> Vec<String> {
         let mut missing = Vec::new();
         for l in &self.listings {
@@ -177,6 +178,7 @@ impl Probe {
             let problem = match (deed, reserve, l.reserve_daa) {
                 (None, ..) => "no deed in its escrow at the listing transaction",
                 (Some(_), Some(_), None) => "a reserve that the market does not serve",
+                (Some(_), None, None) => "no reserve, which a listing needs",
                 (Some(_), None, Some(_)) => "no reserve as served",
                 (Some(d), Some(u), Some(daa)) if u.daa_score != daa || d.daa_score != daa => "a reserve of another age",
                 _ => continue,

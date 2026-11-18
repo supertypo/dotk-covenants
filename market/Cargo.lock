@@ -1362,6 +1362,7 @@ dependencies = [
  "kaspa-rpc-core",
  "kaspa-wrpc-client",
  "reqwest",
+ "secp256k1",
  "serde",
  "serde_json",
  "silverscript-abi",

@@ -77,7 +77,16 @@ fn edges() -> Vec<Listing> {
         Listing { seller_type: ECDSA_EVEN, venue_type: ECDSA_ODD, ..base.clone() },
         Listing { seller_type: SCRIPT_HASH, seller: [0x5c; 32], venue_type: SCRIPT_HASH, venue: [0x5d; 32], ..base.clone() },
         no_venue(Listing { seller_type: SCRIPT_HASH, seller: [0x5c; 32], ..base.clone() }),
-        Listing { name: "a".repeat(32), salt_index: 0xdead_beef, seller: [0xff; 32], venue: [0x01; 32], ..base },
+        // Script hashes carry any bytes, so the extremes go there.
+        Listing {
+            name: "a".repeat(32),
+            salt_index: 0xdead_beef,
+            seller_type: SCRIPT_HASH,
+            seller: [0xff; 32],
+            venue_type: SCRIPT_HASH,
+            venue: [0x01; 32],
+            ..base
+        },
     ]
 }
 

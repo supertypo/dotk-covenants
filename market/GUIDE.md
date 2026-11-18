@@ -34,6 +34,8 @@ venue can be both.
 1. Send your venue address to dotk. The dotk market accepts a listing of any venue, but the
    dotk web app shows a known venue under its name, as `dotk/<your name>`.
 2. Make sure that your venue address is a schnorr address, an ECDSA address or a P2SH address.
+   The key of a schnorr or ECDSA address must be a point on the curve, or nobody can spend the
+   listing share, and the dotk market refuses the listing.
 
 ## The terms
 
@@ -258,6 +260,8 @@ The script pays a party at the script public key of its scheme:
 
 Anyone runs entry `buy(buyerType, buyer, deedPrefix, deedSuffix)`. Nobody signs for the escrow.
 The buyer's scheme must be `0x00`, `0x85`, `0x86` or `0x03`. The compute budget of input 1 is 24.
+Refuse a buyer of scheme `0x03` whose hash is the escrow's own owner hash. The name then goes
+back into the escrow, and the seller can cancel and keep both the name and the price.
 
 | Seat | Content |
 |---|---|
@@ -285,10 +289,12 @@ input 1 is 64.
 
 | Seat | Content |
 |---|---|
+| Input 1 | The listing's own reserve, output 1 of the listing transaction. |
 | Output 0 | The deed continuation back to the seller. |
 | Output 1 | At least 1 KAS, to the seller. |
 
-Other outputs are free.
+Other outputs are free. Spend the listing's own reserve. A cancel over any other UTXO at the
+escrow's address leaves the reserve there with no deed beside it, so nobody can ever spend it.
 
 ### Expire
 
@@ -323,8 +329,8 @@ These properties follow from the design:
 - If a P2SH seller's script can never spend again, the seller cannot cancel. The name then waits
   for a buy or an expiry.
 - A payer who signs under `SIGHASH_SINGLE` or `SIGHASH_NONE` can lose the name to a relayer.
-- A cancel can spend a small UTXO at the escrow's address in place of the reserve. The reserve
-  then stays at the escrow's address.
+- A cancel can spend another UTXO at the escrow's address in place of the reserve. The reserve
+  is then lost, because every entrypoint needs the deed in the escrow beside it.
 
 ## Make sure that the dotk market shows your listing
 

@@ -26,9 +26,9 @@ whole repository. It proves four facts:
 2. The escrow source compiles to the published template, whose hash this repository pins.
 3. The terms of every listing rebuild to its escrow. The terms are ones that a buy can pass, and
    every address and hash that the market serves for the listing is the one that the terms give.
-4. Every listing's deed sits in its escrow on chain. Every reserve that the market serves exists
-   with exactly 1 KAS, at output 1 of the listing transaction, with the DAA score that the expiry
-   counts from.
+4. Every listing's deed sits in its escrow on chain. Every listing's reserve exists as the market
+   serves it, with exactly 1 KAS, at output 1 of the listing transaction, with the DAA score that
+   the expiry counts from.
 
 The escrow's hash commits to every term, so a deed that the node shows at that escrow proves the
 served terms exactly. The verifier reads the listings from the dotk market API and checks each
@@ -38,7 +38,8 @@ and the node.
 The proof covers the listings that the market serves. It cannot show that the market serves every
 listing on chain. A listing of another escrow version is counted, but not proven. Before each
 step, the verifier explains the check and waits for a key press. Its exit code is 0 for proven
-listings, 1 for a failed step and 2 for a run that did not finish.
+listings, 1 for a failed step, 2 for a run that did not finish, and 3 for a market that serves
+listings of other escrow versions only.
 
 | Option | Effect |
 |---|---|

@@ -417,6 +417,15 @@ async fn main() -> ExitCode {
     let quiet = args.quiet;
     let color = colors_on(std::io::stdout().is_terminal());
     match run(args).await {
+        Ok(Some((0, others))) if others > 0 => {
+            if !quiet {
+                let result = format!(
+                    "RESULT: NOTHING TO PROVE. The market serves no listing of this escrow, and {others} of another escrow version."
+                );
+                println!("\n{}", paint(color, Color::Yellow, &result));
+            }
+            ExitCode::from(3)
+        }
         Ok(Some((proven, others))) => {
             if !quiet {
                 let mut result = match proven {

@@ -1,7 +1,7 @@
 //! A true market answer proves, and every tampered or wrong answer fails.
 
 use dotk_listing::api;
-use dotk_listing::escrow::{self, FEE_CAP_DIVISOR, KAS, Listing, MIN_FEE, RESERVE, SCHNORR, SCRIPT_HASH};
+use dotk_listing::escrow::{self, ECDSA_EVEN, ECDSA_ODD, FEE_CAP_DIVISOR, KAS, Listing, MIN_FEE, RESERVE, SCHNORR, SCRIPT_HASH};
 use dotk_listing::verify;
 use dotk_registry::hex;
 use dotk_registry::verify::MAINNET;
@@ -92,10 +92,57 @@ fn a_listing_that_nobody_can_buy_fails() {
         ("a fee above a tenth", Listing { fee: base.price / FEE_CAP_DIVISOR + 1, ..base.clone() }),
         ("a price below 1 KAS", no_venue(Listing { price: KAS - 1, fee: 0, ..base.clone() })),
         ("a venue without a share", Listing { listing_share: 0, ..base.clone() }),
+        ("a price above the ceiling", Listing { price: escrow::MAX_PRICE + 1, ..base.clone() }),
+        ("a window above 32 bits", Listing { window: u64::from(u32::MAX) + 1, ..base.clone() }),
+        ("a venue key off the curve", Listing { venue_type: SCHNORR, venue: off_curve(), ..base.clone() }),
+        ("a seller key off the curve", Listing { seller_type: SCHNORR, seller: off_curve(), ..base.clone() }),
+        ("an ECDSA venue key off the curve", Listing { venue_type: ECDSA_EVEN, venue: off_curve_ecdsa(), ..base.clone() }),
     ];
     for (what, l) in refused {
         assert!(!proves(&[serve(&l)], chain(&l)), "{what} proved");
     }
+    // Schemes that have no address: the served listing keeps an honest address beside them.
+    type Edit = fn(&mut api::Listing);
+    let schemes: [(&str, Edit); 4] = [
+        ("an unknown seller scheme", |s| s.seller_type = 0x01),
+        ("a covenant seller", |s| s.seller_type = 0x04),
+        ("a zero seller", |s| s.seller = hex::encode(&[0; 32])),
+        ("a venue scheme beside a zero venue", |s| s.venue_type = ECDSA_ODD),
+    ];
+    for (what, edit) in schemes {
+        let l = if what.contains("zero venue") { no_venue(base.clone()) } else { base.clone() };
+        let mut s = serve(&l);
+        edit(&mut s);
+        assert!(!proves(&[s], chain(&l)), "{what} proved");
+    }
+}
+
+/// The smallest x-only key that is no point on the curve.
+fn off_curve() -> [u8; 32] {
+    (1u8..)
+        .map(|b| {
+            let mut k = [0u8; 32];
+            k[31] = b;
+            k
+        })
+        .find(|k| secp256k1::XOnlyPublicKey::from_slice(k).is_err())
+        .unwrap()
+}
+
+/// The smallest x with no even-y point on the curve.
+fn off_curve_ecdsa() -> [u8; 32] {
+    (1u8..)
+        .map(|b| {
+            let mut k = [0u8; 32];
+            k[31] = b;
+            k
+        })
+        .find(|k| {
+            let mut p = [0x02; 33];
+            p[1..].copy_from_slice(k);
+            secp256k1::PublicKey::from_slice(&p).is_err()
+        })
+        .unwrap()
 }
 
 /// A listing without a listing venue.
@@ -240,15 +287,24 @@ fn a_reserve_older_than_its_deed_fails() {
 /// A listing whose reserve the market does not serve still proves its deed, and it claims no
 /// expiry.
 #[test]
-fn a_listing_without_a_served_reserve_proves_its_deed() {
+fn a_listing_without_its_reserve_fails() {
     let mut s = served();
     s[0].reserve.daa_score = None;
     s[0].expires_daa_score = None;
     let mut u = utxos();
     u.remove(1);
-    assert!(proves(&s, u.clone()));
+    assert!(!proves(&s, u.clone()), "a listing whose reserve is gone");
     u.remove(0);
     assert!(!proves(&s, u));
+}
+
+#[test]
+fn a_listing_under_a_version_that_no_escrow_has_fails() {
+    for version in [0, escrow::VERSION + 1, 0xff] {
+        let mut s = served();
+        s[0].version = version;
+        assert!(!proves(&s, utxos()), "version {version} proved");
+    }
 }
 
 #[test]

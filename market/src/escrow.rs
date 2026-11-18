@@ -61,13 +61,21 @@ pub struct Listing {
     pub salt_index: u32,
 }
 
-/// A party is a key or a P2SH script hash, and never zero.
+/// A party is a key on the curve or a P2SH script hash, and never zero. An off-curve key is paid
+/// at a script that nobody can spend.
 fn party(what: &str, scheme: u8, key: &[u8; 32]) -> Result<()> {
-    ensure!(
-        matches!(scheme, SCHNORR | ECDSA_ODD | ECDSA_EVEN | SCRIPT_HASH),
-        "the {what} scheme is {scheme:#04x}, not a key or a script hash"
-    );
     ensure!(*key != [0; 32], "the {what} is zero");
+    let on_curve = match scheme {
+        SCRIPT_HASH => true,
+        SCHNORR => secp256k1::XOnlyPublicKey::from_slice(key).is_ok(),
+        ECDSA_ODD | ECDSA_EVEN => {
+            let mut point = [if scheme == ECDSA_EVEN { 0x02 } else { 0x03 }; 33];
+            point[1..].copy_from_slice(key);
+            secp256k1::PublicKey::from_slice(&point).is_ok()
+        }
+        other => anyhow::bail!("the {what} scheme is {other:#04x}, not a key or a script hash"),
+    };
+    ensure!(on_curve, "the {what} key is not a point on the curve");
     Ok(())
 }
 
