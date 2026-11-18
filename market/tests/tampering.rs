@@ -160,7 +160,7 @@ fn a_wrong_node_answer_fails() {
         ("a deed without a covenant", |u| u[0].covenant_id = None),
         ("no reserve", |u| drop(u.remove(1))),
         ("a reserve of another value", |u| u[1].amount = RESERVE + 1),
-        ("a reserve of the v2 value", |u| u[1].amount = RESERVE / 2),
+        ("half a reserve", |u| u[1].amount = RESERVE / 2),
         ("a reserve of another age", |u| u[1].daa_score += 1),
         ("a reserve at another output", |u| u[1].index = 2),
     ];
