@@ -2,7 +2,7 @@
 //! compiler writes.
 
 use dotk_listing::escrow::{
-    self, ECDSA_EVEN, ECDSA_ODD, FEE_CAP_DIVISOR, KAS, Listing, MAX_PRICE, MAX_WINDOW, MIN_FEE, MIN_PRICE, SCHNORR,
+    self, ECDSA_EVEN, ECDSA_ODD, FEE_CAP_DIVISOR, KAS, Listing, MAX_PRICE, MAX_WINDOW, MIN_FEE, MIN_PRICE, SCHNORR, SCRIPT_HASH,
 };
 use dotk_registry::hex;
 use dotk_registry::verify::MAINNET;
@@ -24,6 +24,7 @@ fn sample_ctor() -> Vec<Expr<'static>> {
         Expr::byte(SCHNORR),
         Expr::bytes(vec![0x44; 32]),
         Expr::int(99_999_999),
+        Expr::int(88_888_888),
         Expr::bytes(vec![0x55; 32]),
         Expr::bytes(vec![0x66; 32]),
         Expr::int(1000),
@@ -57,16 +58,26 @@ fn the_published_template_has_the_pinned_hash() {
     assert_eq!(TEMPLATE.suffix(), t.suffix());
 }
 
-/// Listings at every bound of the terms and under every key scheme.
+/// A listing without a listing venue.
+fn no_venue(l: Listing) -> Listing {
+    Listing { listing_share: 0, venue_type: SCHNORR, venue: [0; 32], ..l }
+}
+
+/// Listings at every bound of the terms and under every scheme.
 fn edges() -> Vec<Listing> {
     let base = listing();
     vec![
         base.clone(),
-        Listing { price: MIN_PRICE, fee: MIN_FEE, window: 0, ..base.clone() },
-        Listing { price: MAX_PRICE, fee: MAX_PRICE / FEE_CAP_DIVISOR, window: MAX_WINDOW, ..base.clone() },
+        no_venue(Listing { price: MIN_PRICE, fee: 0, window: 0, ..base.clone() }),
+        no_venue(Listing { fee: MIN_FEE, ..base.clone() }),
+        Listing { fee: MIN_FEE, listing_share: MIN_FEE, ..base.clone() },
+        Listing { fee: 2 * MIN_FEE, listing_share: MIN_FEE, ..base.clone() },
+        Listing { price: MAX_PRICE, fee: MAX_PRICE / FEE_CAP_DIVISOR, listing_share: MIN_FEE, window: MAX_WINDOW, ..base.clone() },
         Listing { seller_type: ECDSA_ODD, venue_type: SCHNORR, ..base.clone() },
         Listing { seller_type: ECDSA_EVEN, venue_type: ECDSA_ODD, ..base.clone() },
-        Listing { name: "a".repeat(32), salt_index: 0xdead_beef, seller: [0xff; 32], venue: [0; 32], ..base },
+        Listing { seller_type: SCRIPT_HASH, seller: [0x5c; 32], venue_type: SCRIPT_HASH, venue: [0x5d; 32], ..base.clone() },
+        no_venue(Listing { seller_type: SCRIPT_HASH, seller: [0x5c; 32], ..base.clone() }),
+        Listing { name: "a".repeat(32), salt_index: 0xdead_beef, seller: [0xff; 32], venue: [0x01; 32], ..base },
     ]
 }
 
@@ -85,20 +96,34 @@ fn the_terms_keep_the_bounds_that_a_buy_checks() {
     }
     let base = listing();
     let refused = [
-        ("a fee below the floor", Listing { fee: MIN_FEE - 1, ..base.clone() }),
         ("a fee above a tenth", Listing { fee: base.price / FEE_CAP_DIVISOR + 1, ..base.clone() }),
-        ("a price below the floor", Listing { price: MIN_PRICE - 1, fee: MIN_FEE, ..base.clone() }),
+        ("a listing share above the fee", Listing { listing_share: base.fee + 1, ..base.clone() }),
+        ("a listing share below the floor", Listing { listing_share: MIN_FEE - 1, ..base.clone() }),
+        ("a trade share below the floor", Listing { listing_share: base.fee - MIN_FEE + 1, ..base.clone() }),
+        ("a whole fee below the floor", no_venue(Listing { fee: MIN_FEE - 1, ..base.clone() })),
+        ("a price below the floor", no_venue(Listing { price: MIN_PRICE - 1, fee: 0, ..base.clone() })),
         ("a price above the ceiling", Listing { price: MAX_PRICE + 1, ..base.clone() }),
+        ("a price that reads as negative", Listing { price: 1 << 63, ..base.clone() }),
+        ("a fee that reads as negative", Listing { fee: 1 << 63, ..base.clone() }),
+        ("a listing share that reads as negative", Listing { listing_share: 1 << 63, ..base.clone() }),
         ("a window above four bytes", Listing { window: MAX_WINDOW + 1, ..base.clone() }),
-        ("a P2SH seller", Listing { seller_type: 0x03, ..base.clone() }),
-        ("a P2SH venue", Listing { venue_type: 0x03, ..base.clone() }),
+        ("an unknown seller scheme", Listing { seller_type: 0x04, ..base.clone() }),
+        ("an unknown venue scheme", Listing { venue_type: 0x04, ..base.clone() }),
+        ("a zero seller", Listing { seller: [0; 32], ..base.clone() }),
+        ("a zero seller script hash", Listing { seller_type: SCRIPT_HASH, seller: [0; 32], ..base.clone() }),
+        ("a share without a venue", Listing { venue_type: SCHNORR, venue: [0; 32], ..base.clone() }),
+        ("a share at a zero script hash", Listing { venue_type: SCRIPT_HASH, venue: [0; 32], ..base.clone() }),
+        ("a venue without a share", Listing { listing_share: 0, ..base.clone() }),
+        ("a venue key without a share", Listing { listing_share: 0, venue_type: SCHNORR, ..base.clone() }),
+        ("a venue scheme without a share", Listing { venue_type: SCRIPT_HASH, ..no_venue(base.clone()) }),
         ("an empty name", Listing { name: String::new(), ..base.clone() }),
         ("a name above 32 bytes", Listing { name: "a".repeat(33), ..base }),
     ];
     for (what, l) in refused {
         assert!(l.check_terms().is_err(), "{what} passed");
     }
-    assert_eq!(MIN_PRICE, 2 * KAS);
+    assert_eq!(MIN_PRICE, KAS);
+    assert_eq!(escrow::RESERVE, KAS);
 }
 
 /// A fixed listing on the mainnet registry, for a builder to test its encoder against.
@@ -106,13 +131,13 @@ fn the_terms_keep_the_bounds_that_a_buy_checks() {
 fn a_fixed_listing_keeps_its_escrow() {
     let l = listing();
     let e = escrow::escrow(&TEMPLATE, &l, &REGISTRY).unwrap();
-    assert_eq!(hex::encode(&e.owner_hash), "c19d1d3a207f1844c29549b91044dd2fea83752187f9c939b43e1c349911a0f2");
+    assert_eq!(hex::encode(&e.owner_hash), "5974e9fb3c0d5dffde1360b4e7af1a7b243a1823c148caaedd50524c3322ba50");
     assert_eq!(
         escrow::escrow_address(&e, MAINNET.prefix).to_string(),
-        "kaspa:prqe68f6ypl3s3xzj4ymjyzym5h74qm4yxrlnjfekslpcdyezxs0y6hne75lv"
+        "kaspa:ppvhf60m8sx4ml77zdstfea0rfajgwscy0q53j4wm4g9ynpny2a9q8kgw2t8p"
     );
     assert_eq!(
         escrow::deed_address(&REGISTRY, &l, &e, MAINNET.prefix).unwrap().to_string(),
-        "kaspa:pr0rt8znmdk2valc0ka0fuz2hp64kl5ej64memne8t5c5erw67qhzm737j5qc"
+        "kaspa:pr5anpmj52vfefsayzeztz7r6l8t02h3qcj44s23js7yrt6nq39qxp3hqzhaq"
     );
 }

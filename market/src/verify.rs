@@ -52,6 +52,7 @@ pub fn terms(l: &api::Listing) -> Result<Listing> {
         seller: hex::decode32(&l.seller)?,
         price: l.price,
         fee: l.fee.ok_or_else(|| anyhow!("the API serves no fee"))?,
+        listing_share: l.listing_share.ok_or_else(|| anyhow!("the API serves no listing share"))?,
         window: l.window,
         venue_type: l.venue_type,
         venue: hex::decode32(&l.venue)?,
@@ -84,10 +85,13 @@ pub fn rebuild(l: &api::Listing, t: &Template, r: &Registry, network: &Network) 
     equal("the escrow address", &l.escrow_address, &escrow_address.to_string())?;
     let deed = escrow::deed_address(r, &terms, &e, network.prefix)?;
     equal("the deed address", &l.deed_address, &deed.to_string())?;
-    let seller = escrow::key_address(terms.seller_type, &terms.seller, network.prefix)?;
+    let seller = escrow::owner_address(terms.seller_type, &terms.seller, network.prefix)?;
     equal("the seller address", &l.seller_address, &seller.to_string())?;
-    let venue = escrow::key_address(terms.venue_type, &terms.venue, network.prefix)?;
-    equal("the venue address", &l.venue_address, &venue.to_string())?;
+    let venue = match terms.listing_share {
+        0 => None,
+        _ => Some(escrow::owner_address(terms.venue_type, &terms.venue, network.prefix)?.to_string()),
+    };
+    ensure!(l.venue_address == venue, "the API serves the venue address {:?}, but the terms give {venue:?}", l.venue_address);
     equal("the reserve transaction", &l.reserve.txid, &l.listed_txid)?;
     ensure!(l.reserve.index == RESERVE_INDEX, "the API serves the reserve at output {}, not {RESERVE_INDEX}", l.reserve.index);
     let expires = l.reserve.daa_score.filter(|_| terms.window > 0).and_then(|daa| daa.checked_add(terms.window));

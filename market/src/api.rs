@@ -12,7 +12,7 @@ pub struct Reserve {
 }
 
 /// One served listing. The market serves listings of more than one escrow version, and only
-/// version 2 carries `fee`.
+/// version 3 carries `listingShare`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
@@ -23,13 +23,16 @@ pub struct Listing {
     pub price: u64,
     #[serde(default)]
     pub fee: Option<u64>,
+    #[serde(default)]
+    pub listing_share: Option<u64>,
     pub window: u64,
     pub seller_type: u8,
     pub seller: String,
     pub seller_address: String,
     pub venue_type: u8,
     pub venue: String,
-    pub venue_address: String,
+    /// `null` for a listing without a listing venue.
+    pub venue_address: Option<String>,
     pub salt_txid: String,
     pub salt_index: u32,
     pub registry_covenant_id: String,

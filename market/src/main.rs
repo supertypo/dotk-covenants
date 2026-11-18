@@ -112,8 +112,8 @@ that the genesis gap gives the registry's covenant id, which this repository pin
         number: 2,
         name: "The escrow compiles to the published template",
         explanation: "\
-The verifier compiles sil/dotk_listing.v2.sil with silverscript v1.0.0 and compares the
-bytes around its state with sil/dotk_listing.v2.json. Every listing's escrow is this
+The verifier compiles sil/dotk_listing.v3.sil with silverscript v1.0.0 and compares the
+bytes around its state with sil/dotk_listing.v3.json. Every listing's escrow is this
 template with the listing's own state, so the template hash, which this repository
 pins, names the code that every listing runs.",
     },
@@ -122,8 +122,8 @@ pins, names the code that every listing runs.",
         name: "Every listing's terms rebuild to its escrow",
         explanation: "\
 For each listing, the verifier reads the terms that the market serves: seller, price,
-fee, window, venue and salt. It makes sure that the terms are ones a buy can pass, and
-writes them into the escrow state with the registry of step 1. The hash of that script
+fee, listing share, window, venue and salt. It makes sure that the terms are ones a buy
+can pass, and writes them into the escrow state with the registry of step 1. The hash of that script
 is the escrow, the deed's owner. Every address and hash that the market serves for the
 listing must be the one that the terms give.
 
@@ -137,7 +137,8 @@ The deed of a listed name is owned by the escrow's hash. The verifier computes t
 address of that deed and asks the Kaspa node whether it holds a UTXO with the
 registry's covenant id. Only the escrow of exactly these terms can own it, so a wrong
 term gives an address with no UTXO. It also makes sure that the reserve the market
-serves exists, at the escrow, with the DAA score that the expiry counts from.",
+serves exists: exactly 1 KAS at the escrow, at output 1 of the listing transaction,
+with the DAA score that the expiry counts from.",
     },
 ];
 

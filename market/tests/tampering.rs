@@ -1,7 +1,7 @@
 //! A true market answer proves, and every tampered or wrong answer fails.
 
 use dotk_listing::api;
-use dotk_listing::escrow::{FEE_CAP_DIVISOR, Listing, MIN_FEE, RESERVE};
+use dotk_listing::escrow::{self, FEE_CAP_DIVISOR, KAS, Listing, MIN_FEE, RESERVE, SCHNORR, SCRIPT_HASH};
 use dotk_listing::verify;
 use dotk_registry::hex;
 use dotk_registry::verify::MAINNET;
@@ -36,10 +36,13 @@ fn the_true_answer_proves() {
 
 #[test]
 fn a_tampered_listing_fails() {
-    let tampers: [Tamper<api::Listing>; 23] = [
+    let tampers: [Tamper<api::Listing>; 28] = [
         ("price", |l| l.price += 1),
         ("fee", |l| l.fee = l.fee.map(|f| f + 1)),
         ("missing fee", |l| l.fee = None),
+        ("listing share", |l| l.listing_share = l.listing_share.map(|s| s + 1)),
+        ("missing listing share", |l| l.listing_share = None),
+        ("listing share moved into the trade share", |l| l.listing_share = Some(0)),
         ("window", |l| l.window += 1),
         ("seller", |l| l.seller = hex::encode(&[0x12; 32])),
         ("seller type", |l| l.seller_type = 0x85),
@@ -52,8 +55,12 @@ fn a_tampered_listing_fails() {
         ("owner hash", |l| l.owner_hash = hex::encode(&[0x14; 32])),
         ("escrow address", |l| l.escrow_address = l.seller_address.clone()),
         ("deed address", |l| l.deed_address = l.escrow_address.clone()),
-        ("seller address", |l| l.seller_address = l.venue_address.clone()),
-        ("venue address", |l| l.venue_address = l.seller_address.clone()),
+        ("seller address", |l| l.seller_address = l.venue_address.clone().unwrap()),
+        ("venue address", |l| l.venue_address = Some(l.seller_address.clone())),
+        ("missing venue address", |l| l.venue_address = None),
+        ("venue address on another network", |l| {
+            l.venue_address = l.venue_address.as_ref().map(|a| a.replacen("kaspa:", "kaspatest:", 1))
+        }),
         ("registry", |l| l.registry_covenant_id = "11".repeat(32)),
         ("reserve transaction", |l| l.reserve.txid = hex::encode(&[0x15; 32])),
         ("reserve output", |l| l.reserve.index = 0),
@@ -78,11 +85,53 @@ fn an_expiry_on_a_listing_that_never_expires_fails() {
 /// Terms that a buy refuses fail, even when every served address and hash is the one they give.
 #[test]
 fn a_listing_that_nobody_can_buy_fails() {
-    let low = Listing { fee: MIN_FEE - 1, ..listing() };
-    let high = Listing { fee: listing().price / FEE_CAP_DIVISOR + 1, ..listing() };
-    for l in [low, high] {
-        assert!(!proves(&[serve(&l)], chain(&l)), "a fee of {} proved", l.fee);
+    let base = listing();
+    let refused = [
+        ("a listing share below the floor", Listing { listing_share: MIN_FEE - 1, ..base.clone() }),
+        ("a trade share below the floor", Listing { listing_share: base.fee - MIN_FEE + 1, ..base.clone() }),
+        ("a fee above a tenth", Listing { fee: base.price / FEE_CAP_DIVISOR + 1, ..base.clone() }),
+        ("a price below 1 KAS", no_venue(Listing { price: KAS - 1, fee: 0, ..base.clone() })),
+        ("a venue without a share", Listing { listing_share: 0, ..base.clone() }),
+    ];
+    for (what, l) in refused {
+        assert!(!proves(&[serve(&l)], chain(&l)), "{what} proved");
     }
+}
+
+/// A listing without a listing venue.
+fn no_venue(l: Listing) -> Listing {
+    Listing { listing_share: 0, venue_type: SCHNORR, venue: [0; 32], ..l }
+}
+
+/// P2SH parties, a listing without a venue, and a listing without a fee prove like any other.
+#[test]
+fn every_kind_of_party_and_share_proves() {
+    let base = listing();
+    let kinds = [
+        ("a P2SH seller", Listing { seller_type: SCRIPT_HASH, seller: [0x5c; 32], ..base.clone() }),
+        ("a P2SH venue", Listing { venue_type: SCRIPT_HASH, venue: [0x5d; 32], ..base.clone() }),
+        ("only a listing share", Listing { listing_share: base.fee, ..base.clone() }),
+        ("only a trade share", no_venue(base.clone())),
+        ("no fee at 1 KAS", no_venue(Listing { price: KAS, fee: 0, ..base.clone() })),
+    ];
+    for (what, l) in kinds {
+        let s = serve(&l);
+        assert_eq!(s.venue_address.is_some(), l.listing_share > 0, "{what}");
+        assert!(proves(&[s], chain(&l)), "{what} failed");
+    }
+    let p2sh = Listing { seller_type: SCRIPT_HASH, seller: [0x5c; 32], ..base };
+    let address = escrow::owner_address(p2sh.seller_type, &p2sh.seller, MAINNET.prefix).unwrap();
+    assert_eq!(address.version, kaspa_addresses::Version::ScriptHash);
+    assert_eq!(serve(&p2sh).seller_address, address.to_string());
+}
+
+/// A listing without a venue serves no venue address, and one that names an address fails.
+#[test]
+fn a_venue_address_on_a_listing_without_a_venue_fails() {
+    let l = no_venue(listing());
+    let mut s = serve(&l);
+    s.venue_address = Some(escrow::owner_address(SCHNORR, &[0; 32], MAINNET.prefix).unwrap().to_string());
+    assert!(!proves(&[s], chain(&l)));
 }
 
 #[test]
@@ -95,7 +144,8 @@ fn a_repeated_listing_fails() {
 #[test]
 fn another_escrow_version_is_counted_and_not_proven() {
     let mut s = served();
-    s[1].version = 1;
+    s[1].version = 2;
+    s[1].listing_share = None;
     s[1].owner_hash = hex::encode(&[0x16; 32]);
     let probe = verify::probe(&s, &TEMPLATE, &REGISTRY, &MAINNET).unwrap();
     assert_eq!((probe.listings.len(), probe.other_versions), (1, 1));
@@ -104,12 +154,13 @@ fn another_escrow_version_is_counted_and_not_proven() {
 
 #[test]
 fn a_wrong_node_answer_fails() {
-    let tampers: [Tamper<Vec<verify::Utxo>>; 7] = [
+    let tampers: [Tamper<Vec<verify::Utxo>>; 8] = [
         ("no deed", |u| drop(u.remove(0))),
         ("a deed of another covenant", |u| u[0].covenant_id = Some([0x11; 32])),
         ("a deed without a covenant", |u| u[0].covenant_id = None),
         ("no reserve", |u| drop(u.remove(1))),
         ("a reserve of another value", |u| u[1].amount = RESERVE + 1),
+        ("a reserve of the v2 value", |u| u[1].amount = RESERVE / 2),
         ("a reserve of another age", |u| u[1].daa_score += 1),
         ("a reserve at another output", |u| u[1].index = 2),
     ];
@@ -128,6 +179,10 @@ fn a_consistent_lie_about_a_term_fails_on_chain() {
     let lies = [
         ("price", Listing { price: base.price + 1, ..base.clone() }),
         ("fee", Listing { fee: base.fee + 1, ..base.clone() }),
+        ("listing share", Listing { listing_share: base.listing_share + 1, ..base.clone() }),
+        ("no listing venue", no_venue(base.clone())),
+        ("a P2SH seller", Listing { seller_type: SCRIPT_HASH, ..base.clone() }),
+        ("a P2SH venue", Listing { venue_type: SCRIPT_HASH, ..base.clone() }),
         ("window", Listing { window: base.window + 1, ..base.clone() }),
         ("no expiry", Listing { window: 0, ..base.clone() }),
         ("venue", Listing { venue: other().seller, venue_type: other().seller_type, ..base.clone() }),

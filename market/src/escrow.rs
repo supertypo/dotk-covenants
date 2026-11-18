@@ -8,30 +8,31 @@ use kaspa_addresses::{Address, Prefix, Version};
 use silverscript_lang::ast::Expr;
 use silverscript_lang::compiler::{CompileOptions, compile_contract};
 
-pub const SOURCE: &str = include_str!("../sil/dotk_listing.v2.sil");
-pub const ARTIFACT: &str = include_str!("../sil/dotk_listing.v2.json");
+pub const SOURCE: &str = include_str!("../sil/dotk_listing.v3.sil");
+pub const ARTIFACT: &str = include_str!("../sil/dotk_listing.v3.json");
 
 /// Pinned, so the proof compares the compiler with a hash that no API serves.
-pub const TEMPLATE_HASH: &str = "cfc5bc3f94cb3c8d80b30091adaa126ce159e076e72aa13952ac3bde7de179e4";
+pub const TEMPLATE_HASH: &str = "9ffee3e1383d51b5756abc515001b457e880a06b52c46f14c4a4a7fdeb8631b6";
 
 /// The listing version of this escrow, as the payload and the market state it.
-pub const VERSION: u8 = 2;
-pub const STATE_LEN: usize = 251;
+pub const VERSION: u8 = 3;
+pub const STATE_LEN: usize = 260;
 
 pub const KAS: u64 = 100_000_000;
+/// The smallest share above zero, for the listing share and the trade share alike.
 pub const MIN_FEE: u64 = 20_000_000;
 pub const FEE_CAP_DIVISOR: u64 = 10;
-pub const MIN_PRICE: u64 = MIN_FEE * FEE_CAP_DIVISOR;
+pub const MIN_PRICE: u64 = KAS;
 pub const MAX_PRICE: u64 = 80_000_000 * KAS;
 /// The payload states the window in four bytes.
 pub const MAX_WINDOW: u64 = u32::MAX as u64;
-pub const RESERVE: u64 = 50_000_000;
+pub const RESERVE: u64 = KAS;
 /// The listing transaction's output that holds the reserve.
 pub const RESERVE_INDEX: u32 = 1;
 
-/// The deed's owner type of a P2SH owner.
-pub const OWNER_SCRIPT_HASH: u8 = 0x03;
 pub const SCHNORR: u8 = 0x00;
+/// A P2SH script hash, as the deed's owner type writes it.
+pub const SCRIPT_HASH: u8 = 0x03;
 pub const ECDSA_ODD: u8 = 0x85;
 pub const ECDSA_EVEN: u8 = 0x86;
 
@@ -48,16 +49,25 @@ pub struct Listing {
     pub seller_type: u8,
     pub seller: [u8; 32],
     pub price: u64,
+    /// The whole fee, out of the price.
     pub fee: u64,
+    /// The listing venue's part of the fee. The venue of the sale takes the rest.
+    pub listing_share: u64,
     pub window: u64,
+    /// The listing venue. Both venue fields are zero exactly when the listing share is zero.
     pub venue_type: u8,
     pub venue: [u8; 32],
     pub salt_txid: [u8; 32],
     pub salt_index: u32,
 }
 
-fn key_scheme(what: &str, scheme: u8) -> Result<()> {
-    ensure!(matches!(scheme, SCHNORR | ECDSA_ODD | ECDSA_EVEN), "the {what} scheme is {scheme:#04x}, not a key scheme");
+/// A party is a key or a P2SH script hash, and never zero.
+fn party(what: &str, scheme: u8, key: &[u8; 32]) -> Result<()> {
+    ensure!(
+        matches!(scheme, SCHNORR | ECDSA_ODD | ECDSA_EVEN | SCRIPT_HASH),
+        "the {what} scheme is {scheme:#04x}, not a key or a script hash"
+    );
+    ensure!(*key != [0; 32], "the {what} is zero");
     Ok(())
 }
 
@@ -83,13 +93,25 @@ impl Listing {
     /// The terms under which a buy can pass and the market serves the listing.
     pub fn check_terms(&self) -> Result<()> {
         ensure!(state::padded_name(&self.name).is_some(), "the name {:?} is not 1 to 32 bytes", self.name);
-        key_scheme("seller", self.seller_type)?;
-        key_scheme("venue", self.venue_type)?;
+        party("seller", self.seller_type, &self.seller)?;
+        if self.listing_share == 0 {
+            ensure!(self.venue_type == SCHNORR && self.venue == [0; 32], "a listing without a listing share names a venue");
+        } else {
+            party("venue", self.venue_type, &self.venue)?;
+        }
         ensure!((MIN_PRICE..=MAX_PRICE).contains(&self.price), "the price {} is outside {MIN_PRICE} to {MAX_PRICE}", self.price);
-        ensure!(self.fee >= MIN_FEE, "the fee {} is below {MIN_FEE}", self.fee);
         ensure!(self.fee <= self.price / FEE_CAP_DIVISOR, "the fee {} is above a tenth of the price {}", self.fee, self.price);
+        ensure!(self.listing_share <= self.fee, "the listing share {} is above the fee {}", self.listing_share, self.fee);
+        for (what, share) in [("listing share", self.listing_share), ("trade share", self.trade_share())] {
+            ensure!(share == 0 || share >= MIN_FEE, "the {what} {share} is neither 0 nor at least {MIN_FEE}");
+        }
         ensure!(self.window <= MAX_WINDOW, "the window {} is above {MAX_WINDOW}", self.window);
         Ok(())
+    }
+
+    /// What the venue of the sale takes at a buy.
+    pub fn trade_share(&self) -> u64 {
+        self.fee.saturating_sub(self.listing_share)
     }
 
     pub fn key(&self) -> [u8; 32] {
@@ -114,6 +136,7 @@ impl Listing {
         push_byte(&mut out, self.venue_type);
         push32(&mut out, &self.venue);
         push_int(&mut out, self.fee);
+        push_int(&mut out, self.listing_share);
         push32(&mut out, &r.covenant_id);
         push32(&mut out, &r.deed.template_hash());
         push_int(&mut out, r.deed.prefix().len() as u64);
@@ -134,6 +157,7 @@ impl Listing {
             Expr::byte(self.venue_type),
             Expr::bytes(self.venue.to_vec()),
             int(self.fee),
+            int(self.listing_share),
             Expr::bytes(r.covenant_id.to_vec()),
             Expr::bytes(r.deed.template_hash().to_vec()),
             int(r.deed.prefix().len() as u64),
@@ -154,24 +178,20 @@ pub fn compile(ctor: &[Expr<'static>]) -> Result<Template> {
 /// The template of the source. Every state field has a fixed size, so the bytes around the state
 /// do not depend on the listing.
 pub fn template(r: &Registry) -> Result<Template> {
-    let placeholder = Listing { name: "a".to_string(), seller: [0; 32], venue: [0; 32], salt_txid: [0; 32], ..sample_terms() };
-    compile(&placeholder.ctor(r))
-}
-
-/// Terms that every rule accepts, for a placeholder.
-fn sample_terms() -> Listing {
-    Listing {
-        name: String::new(),
+    let placeholder = Listing {
+        name: "a".to_string(),
         seller_type: SCHNORR,
         seller: [0; 32],
         price: MIN_PRICE,
-        fee: MIN_FEE,
+        fee: 0,
+        listing_share: 0,
         window: 0,
         venue_type: SCHNORR,
         venue: [0; 32],
         salt_txid: [0; 32],
         salt_index: 0,
-    }
+    };
+    compile(&placeholder.ctor(r))
 }
 
 /// The template of the published artifact.
@@ -210,16 +230,17 @@ pub fn escrow_address(e: &Escrow, prefix: Prefix) -> Address {
 /// The address of the name's deed while the escrow owns it.
 pub fn deed_address(r: &Registry, l: &Listing, e: &Escrow, prefix: Prefix) -> Result<Address> {
     let name = state::padded_name(&l.name).ok_or_else(|| anyhow!("the name {:?} is not 1 to 32 bytes", l.name))?;
-    p2sh_address_on(&r.deed, &state::deed_state(STATUS_ACTIVE, &l.key(), OWNER_SCRIPT_HASH, &e.owner_hash, &name), prefix)
+    p2sh_address_on(&r.deed, &state::deed_state(STATUS_ACTIVE, &l.key(), SCRIPT_HASH, &e.owner_hash, &name), prefix)
 }
 
-/// The address that pays a key owner: the seller's payout, or the venue's fee.
-pub fn key_address(scheme: u8, key: &[u8; 32], prefix: Prefix) -> Result<Address> {
+/// The address that pays a party: the seller's payout, or the listing venue's share.
+pub fn owner_address(scheme: u8, key: &[u8; 32], prefix: Prefix) -> Result<Address> {
     let parity = match scheme {
         SCHNORR => return Ok(Address::new(prefix, Version::PubKey, key)),
+        SCRIPT_HASH => return Ok(Address::new(prefix, Version::ScriptHash, key)),
         ECDSA_EVEN => 0x02,
         ECDSA_ODD => 0x03,
-        other => bail!("scheme {other:#04x} is not a key scheme"),
+        other => bail!("scheme {other:#04x} is not a key or a script hash"),
     };
     let mut point = vec![parity];
     point.extend_from_slice(key);

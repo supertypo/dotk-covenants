@@ -37,8 +37,8 @@ pub static TEMPLATE: LazyLock<Template> = LazyLock::new(|| escrow::template(&REG
 pub const LISTED_TXID: [u8; 32] = [0xa1; 32];
 pub const RESERVE_DAA: u64 = 400_000_000;
 
-/// A listing with a window, by a schnorr seller at an even ECDSA venue. Both keys are points on
-/// the curve.
+/// A listing with a window and both shares, by a schnorr seller at an even ECDSA venue. Both keys
+/// are points on the curve.
 pub fn listing() -> Listing {
     Listing {
         name: "alice".to_string(),
@@ -46,6 +46,7 @@ pub fn listing() -> Listing {
         seller: hex::decode32("62c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7").unwrap(),
         price: 25 * escrow::KAS,
         fee: escrow::KAS / 2,
+        listing_share: escrow::KAS / 4,
         window: 864_000,
         venue_type: ECDSA_EVEN,
         venue: hex::decode32("989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f").unwrap(),
@@ -65,13 +66,14 @@ pub fn serve(l: &Listing) -> api::Listing {
         version: escrow::VERSION,
         price: l.price,
         fee: Some(l.fee),
+        listing_share: Some(l.listing_share),
         window: l.window,
         seller_type: l.seller_type,
         seller: hex::encode(&l.seller),
-        seller_address: escrow::key_address(l.seller_type, &l.seller, p).unwrap().to_string(),
+        seller_address: escrow::owner_address(l.seller_type, &l.seller, p).unwrap().to_string(),
         venue_type: l.venue_type,
         venue: hex::encode(&l.venue),
-        venue_address: escrow::key_address(l.venue_type, &l.venue, p).unwrap().to_string(),
+        venue_address: (l.listing_share > 0).then(|| escrow::owner_address(l.venue_type, &l.venue, p).unwrap().to_string()),
         salt_txid: hex::encode(&l.salt_txid),
         salt_index: l.salt_index,
         registry_covenant_id: REGISTRY_COVENANT_ID.to_string(),
