@@ -284,8 +284,7 @@ fn a_reserve_older_than_its_deed_fails() {
     assert!(!proves(&s, u));
 }
 
-/// A listing whose reserve the market does not serve still proves its deed, and it claims no
-/// expiry.
+/// A listing needs its reserve, whether the market serves one or not.
 #[test]
 fn a_listing_without_its_reserve_fails() {
     let mut s = served();

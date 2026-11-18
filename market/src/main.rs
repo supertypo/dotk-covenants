@@ -33,7 +33,8 @@ the terms that the market serves.
   -q                Print only each check's name and result, without explanations or pauses.
   -h                Show this help.
 
-Exit codes: 0 proven, 1 not proven, 2 could not run (for example, no node answered).";
+Exit codes: 0 proven, 1 not proven, 2 could not run (for example, no node answered), 3 nothing to
+prove (the market serves only listings of other escrow versions).";
 
 struct Args {
     network: &'static Network,
