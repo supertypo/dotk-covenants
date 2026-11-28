@@ -30,6 +30,7 @@ pub fn params() -> Params {
 pub static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry {
     covenant_id: hex::decode32(REGISTRY_COVENANT_ID).unwrap(),
     deed: compile::compile(&params()).unwrap().deed,
+    dotk_venue: escrow::MAINNET_VENUE.to_string(),
 });
 
 pub static TEMPLATES: LazyLock<Templates> = LazyLock::new(|| {

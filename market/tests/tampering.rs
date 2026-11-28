@@ -398,10 +398,10 @@ fn a_v1_or_v2_listing_that_nobody_can_buy_fails() {
     }
 }
 
-/// A v1 or v2 listing can have no reserve, and then the market serves none. Every reserve that the
-/// node shows or the market serves must still be the one of the listing's version.
+/// A v1 or v2 listing can have no reserve, and then the market serves none. Its `expire` reads
+/// only the outpoint, so any amount at output 1 is its reserve, and the market must serve it.
 #[test]
-fn a_v1_or_v2_reserve_is_optional_but_exact() {
+fn a_v1_or_v2_reserve_is_optional_and_any_amount_at_output_1() {
     for l in [listing_v1(), listing_v2()] {
         let v = l.version;
         let mut bare = serve(&l);
@@ -410,15 +410,18 @@ fn a_v1_or_v2_reserve_is_optional_but_exact() {
         let mut deed_only = chain(&l);
         deed_only.remove(1);
         assert!(proves(&[bare.clone()], deed_only.clone()), "a {v} listing without a reserve failed");
-        assert!(!proves(&[bare], chain(&l)), "a {v} reserve that the market hides proved");
+        assert!(!proves(&[bare.clone()], chain(&l)), "a {v} reserve that the market hides proved");
         assert!(!proves(&[serve(&l)], deed_only), "a served {v} reserve that the node does not show proved");
 
-        let tampers: [Tamper<Vec<verify::Utxo>>; 4] = [
-            ("the v3 reserve", |u| u[1].amount = Version::V3.reserve()),
-            ("a reserve one sompi short", |u| u[1].amount -= 1),
-            ("a reserve at another output", |u| u[1].index = 2),
-            ("a reserve of another age", |u| u[1].daa_score += 1),
-        ];
+        // Any amount at output 1 expires the listing, so the market cannot hide it as no reserve.
+        for amount in [1, Version::V3.reserve(), v.reserve() - 1] {
+            let mut odd = chain(&l);
+            odd[1].amount = amount;
+            assert!(proves(&[serve(&l)], odd.clone()), "a {v} reserve of {amount} served failed");
+            assert!(!proves(&[bare.clone()], odd), "a {v} reserve of {amount} that the market hides proved");
+        }
+        let tampers: [Tamper<Vec<verify::Utxo>>; 2] =
+            [("a reserve at another output", |u| u[1].index = 2), ("a reserve of another age", |u| u[1].daa_score += 1)];
         for (what, tamper) in tampers {
             let mut u = chain(&l);
             tamper(&mut u);
@@ -446,6 +449,8 @@ fn a_consistent_lie_about_a_v1_or_v2_term_fails_on_chain() {
         (two.clone(), Listing { window: 1, ..two.clone() }),
         (two.clone(), Listing { venue_type: ECDSA_ODD, ..two.clone() }),
         (two.clone(), Listing { version: Version::V3, listing_share: two.fee, ..two.clone() }),
+        // A v2 listing served as v1, which would dodge the v2 fee bounds.
+        (two.clone(), Listing { version: Version::V1, fee: two.price / 50, window: two.window.max(1), ..two.clone() }),
     ];
     for (truth, lie) in lies {
         lie.check_terms().unwrap();

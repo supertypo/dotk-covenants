@@ -354,7 +354,7 @@ with that version's entrypoints and output seats. The sources and the compiled t
 | Window | From 1 to `4294967295` | From 0, which never expires, to `4294967295` |
 | Seller and venue | A schnorr or ECDSA key on the curve. No P2SH party, and never a zero venue. | The same as version 1 |
 | Venue rule | The dotk market serves the listing only if the venue is the dotk venue of the network | Any venue |
-| Reserve | 0.5 KAS at output 1, if the listing has one. `expire` pays it to the party that runs it. | The same as version 1 |
+| Reserve | 0.5 KAS at output 1, if the listing has one. `expire` reads only the outpoint, so any amount at output 1 lets anyone expire the listing, and the party that runs it keeps it. | The same as version 1 |
 | Payload | 50 bytes: no fee and no listing share | 58 bytes: no listing share |
 
 In both state tables the fields keep the order of the version 3 table. Field 9, the listing

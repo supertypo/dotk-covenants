@@ -17,7 +17,8 @@ pub fn check_registry(manifest: &Manifest, network: &Network) -> Result<(Registr
     let deed_hash = hex::encode(&t.deed.template_hash());
     let detail =
         format!("the {} registry runs on its contracts\n  covenant id {id}\n  DotkDeed template hash {deed_hash}", network.name);
-    Ok((Registry { covenant_id: id.as_bytes(), deed: t.deed }, detail))
+    let dotk_venue = escrow::dotk_venue(network.name, &manifest.params.devfund_spk, network.prefix)?;
+    Ok((Registry { covenant_id: id.as_bytes(), deed: t.deed, dotk_venue }, detail))
 }
 
 /// Step 2: each escrow source compiles to its published template, with the hash that this
@@ -113,8 +114,8 @@ pub fn rebuild(l: &api::Listing, t: &Templates, r: &Registry, network: &Network)
     };
     ensure!(l.venue_address == venue, "the API serves the venue address {:?}, but the terms give {venue:?}", l.venue_address);
     if terms.version == Version::V1 {
-        let dotk = escrow::dotk_venue(network.name)?;
-        ensure!(venue.as_deref() == Some(dotk), "the v1 listing pays the venue {venue:?}, not the dotk venue {dotk}");
+        let dotk = &r.dotk_venue;
+        ensure!(venue.as_deref() == Some(dotk.as_str()), "the v1 listing pays the venue {venue:?}, not the dotk venue {dotk}");
     }
     equal("the reserve transaction", &l.reserve.txid, &l.listed_txid)?;
     ensure!(l.reserve.index == RESERVE_INDEX, "the API serves the reserve at output {}, not {RESERVE_INDEX}", l.reserve.index);
@@ -211,10 +212,9 @@ impl Probe {
             let deed = found
                 .get(&l.deed)
                 .and_then(|us| us.iter().find(|u| u.covenant_id == Some(r.covenant_id) && u.txid == l.listed_txid && u.index == 0));
-            let amount = l.version.reserve();
-            let reserve = found
-                .get(&l.escrow)
-                .and_then(|us| us.iter().find(|u| u.txid == l.listed_txid && u.index == RESERVE_INDEX && u.amount == amount));
+            let reserve = found.get(&l.escrow).and_then(|us| {
+                us.iter().find(|u| u.txid == l.listed_txid && u.index == RESERVE_INDEX && holds_reserve(l.version, u.amount))
+            });
             let problem = match (deed, reserve, l.reserve_daa) {
                 (None, ..) => "no deed in its escrow at the listing transaction",
                 (Some(_), Some(_), None) => "a reserve that the market does not serve",
@@ -231,6 +231,7 @@ impl Probe {
 
     /// Step 4: every listing's deed sits in its escrow, and every served reserve exists.
     pub fn check_chain(&self, found: &Found, r: &Registry) -> Result<String> {
+        let reserves = self.listings.iter().filter(|l| l.reserve_daa.is_some()).count();
         let missing = self.missing(found, r);
         if !missing.is_empty() {
             let shown: Vec<&str> = missing.iter().take(10).map(String::as_str).collect();
@@ -238,7 +239,17 @@ impl Probe {
         }
         Ok(match self.listings.len() {
             0 => "no listing to look up".to_string(),
-            n => format!("all {n} listings hold their deed in their escrow on chain ({})", self.versions()),
+            n => format!(
+                "all {n} listings hold their deed in their escrow on chain ({}), and {reserves} of them their reserve",
+                self.versions()
+            ),
         })
     }
+}
+
+/// Whether a UTXO of `amount` at output 1 of a listing transaction is that listing's reserve. A v1
+/// or v2 `expire` reads only the outpoint, so any amount there starts the expiry clock. A v3
+/// listing needs exactly its reserve.
+fn holds_reserve(version: Version, amount: u64) -> bool {
+    !version.needs_reserve() || amount == version.reserve()
 }

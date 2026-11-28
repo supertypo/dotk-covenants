@@ -31,12 +31,13 @@ whole repository. It proves four facts:
    repository pins the template hash of each version.
 3. The terms of every listing rebuild to the escrow of its version. The terms are ones that a buy
    under that version can pass, and every address and hash that the market serves for the
-   listing is the one that the terms give. A version 1 listing must pay the dotk venue of the
-   network, which this repository pins. A listing under an unknown version fails the proof.
+   listing is the one that the terms give. A version 1 listing must pay the dotk venue: the
+   address that this repository pins on mainnet, and the registry's own devfund elsewhere. A listing under an unknown version fails the proof.
 4. Every listing's deed sits in its escrow on chain. Every reserve that the market serves exists
-   at output 1 of the listing transaction, with the DAA score that the expiry counts from. A
-   reserve holds exactly 1 KAS under version 3 and exactly 0.5 KAS under versions 1 and 2. A
-   version 3 listing must have its reserve. A version 1 or 2 listing can have none.
+   at output 1 of the listing transaction, with the DAA score that the expiry counts from, and
+   the market serves every reserve that exists. A version 3 listing must have its reserve of
+   exactly 1 KAS. A version 1 or 2 listing can have none. Its `expire` reads only the outpoint,
+   so any amount at output 1 is its reserve.
 
 The escrow's hash commits to every term, so a deed that the node shows at that escrow proves the
 served terms exactly. The verifier reads the listings from the dotk market API and checks each
@@ -44,7 +45,8 @@ one against a Kaspa node. You trust only the SilverScript compiler, the pinned r
 and the node.
 
 The proof covers the listings that the market serves. It cannot show that the market serves every
-listing on chain. Before each step, the verifier explains the check and waits for a key press.
+listing on chain. The verifier does not read the listing transaction's payload. The escrow's hash
+commits to the terms, so the deed in that escrow proves them without it. Before each step, the verifier explains the check and waits for a key press.
 Its exit code is 0 for proven listings, 1 for a failed step, and 2 for a run that did not finish.
 
 | Option | Effect |

@@ -350,19 +350,27 @@ fn a_mainnet_v1_listing_rebuilds_to_its_escrow() {
     );
 }
 
-/// The mainnet venue is the one that the market's v1 listings pay. The testnet-10 venue is the
-/// registry's devfund on that network, whose script is a push of the key and OP_CHECKSIG.
+/// The mainnet venue is the one that the market's v1 listings pay, whatever the devfund. On any
+/// other network the venue is the registry's own devfund: on testnet-10 a push of a key and
+/// OP_CHECKSIG, and an ECDSA devfund is paid as its key too.
 #[test]
-fn the_pinned_venues_are_the_dotk_venues() {
+fn the_dotk_venue_is_the_mainnet_venue_or_the_registrys_devfund() {
     let mainnet = escrow::owner_address(SCHNORR, &hex::decode32(MAINNET_VENUE_KEY).unwrap(), MAINNET.prefix).unwrap();
     assert_eq!(mainnet.to_string(), escrow::MAINNET_VENUE);
+    assert_eq!(escrow::dotk_venue(MAINNET.name, &params().devfund_spk, MAINNET.prefix).unwrap(), escrow::MAINNET_VENUE);
     let devfund_spk = "20a44e35e10b33de670d30b8d27c5a111bab8462e52a701c1871f3cceabd131bd5ac";
-    let key = hex::decode32(&devfund_spk[2..66]).unwrap();
-    let testnet = escrow::owner_address(SCHNORR, &key, TESTNET_10.prefix).unwrap();
-    assert_eq!(testnet.to_string(), escrow::TESTNET_10_VENUE);
-    assert_eq!(escrow::dotk_venue(MAINNET.name).unwrap(), escrow::MAINNET_VENUE);
-    assert_eq!(escrow::dotk_venue(TESTNET_10.name).unwrap(), escrow::TESTNET_10_VENUE);
-    assert!(escrow::dotk_venue("testnet-11").is_err());
+    assert_eq!(
+        escrow::dotk_venue(TESTNET_10.name, devfund_spk, TESTNET_10.prefix).unwrap(),
+        "kaspatest:qzjyud0ppveauecdxzudylz6zyd6hprzu548q8qcw8eue64azvda2dhpelynx",
+        "the testnet-10 devfund"
+    );
+    let x = &devfund_spk[2..66];
+    let even = escrow::dotk_venue("testnet-11", &format!("2102{x}ab"), TESTNET_10.prefix).unwrap();
+    let key = hex::decode32(x).unwrap();
+    assert_eq!(even, escrow::owner_address(escrow::ECDSA_EVEN, &key, TESTNET_10.prefix).unwrap().to_string());
+    for bad in ["", "51", &format!("aa20{x}87"), &format!("2104{x}ab")] {
+        assert!(escrow::dotk_venue("testnet-11", bad, TESTNET_10.prefix).is_err(), "{bad}");
+    }
 }
 
 #[test]

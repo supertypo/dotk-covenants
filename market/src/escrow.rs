@@ -127,24 +127,32 @@ pub const ECDSA_ODD: u8 = 0x85;
 pub const ECDSA_EVEN: u8 = 0x86;
 
 /// The dotk venue's address on mainnet. A v1 listing pays its fee to the venue in its state, and
-/// the market serves a v1 listing only when that venue is the dotk venue of the network.
+/// the market serves a v1 listing only when that venue is the dotk venue of the registry.
 pub const MAINNET_VENUE: &str = "kaspa:qzecl0sx3cdc22xsqkdlmh3qmyp59x8kqswgwrq77znjukzdg59rc7jhsnrsl";
-/// The dotk venue's address on testnet-10: the registry's devfund on that network.
-pub const TESTNET_10_VENUE: &str = "kaspatest:qzjyud0ppveauecdxzudylz6zyd6hprzu548q8qcw8eue64azvda2dhpelynx";
 
-/// The dotk venue of a network, which every v1 listing that the market serves pays.
-pub fn dotk_venue(network: &str) -> Result<&'static str> {
-    match network {
-        "mainnet" => Ok(MAINNET_VENUE),
-        "testnet-10" => Ok(TESTNET_10_VENUE),
-        other => bail!("no dotk venue on {other}"),
+/// The dotk venue of a registry, which every v1 listing that the market serves pays: the mainnet
+/// venue on mainnet, and the registry's own devfund on any other network.
+pub fn dotk_venue(network: &str, devfund_spk: &str, prefix: Prefix) -> Result<String> {
+    if network == "mainnet" {
+        return Ok(MAINNET_VENUE.to_string());
     }
+    let spk = dotk_registry::hex::decode(devfund_spk)?;
+    let key = |at: std::ops::Range<usize>| -> Result<[u8; 32]> { Ok(spk[at].try_into()?) };
+    let (scheme, key) = match (spk.len(), spk.first(), spk.last()) {
+        (34, Some(0x20), Some(0xac)) => (SCHNORR, key(1..33)?),
+        (35, Some(0x21), Some(0xab)) if spk[1] == 0x02 => (ECDSA_EVEN, key(2..34)?),
+        (35, Some(0x21), Some(0xab)) if spk[1] == 0x03 => (ECDSA_ODD, key(2..34)?),
+        _ => bail!("the devfund script {devfund_spk} pays no key"),
+    };
+    Ok(owner_address(scheme, &key, prefix)?.to_string())
 }
 
-/// What a listing's state takes from the registry: the covenant id, and the deed template.
+/// What a listing's state takes from the registry: the covenant id, and the deed template. The
+/// verifier also holds the registry's dotk venue, which its v1 listings pay.
 pub struct Registry {
     pub covenant_id: [u8; 32],
     pub deed: Template,
+    pub dotk_venue: String,
 }
 
 /// A listing's terms, everything that its escrow state holds besides the registry.
