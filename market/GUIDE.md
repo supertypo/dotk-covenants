@@ -264,7 +264,10 @@ The script pays a party at the script public key of its scheme:
 Anyone runs entry `buy(buyerType, buyer, deedPrefix, deedSuffix)`. Nobody signs for the escrow.
 The buyer's scheme must be `0x00`, `0x85`, `0x86` or `0x03`. The compute budget of input 1 is 24.
 Refuse a buyer of scheme `0x03` whose hash is the escrow's own owner hash. The name then goes
-back into the escrow, and the seller can cancel and keep both the name and the price.
+back into the escrow, and the seller can cancel and keep both the name and the price. The escrow
+checks no buyer signature, so nothing proves that the buyer can spend the name. Make sure that a
+key buyer's key is a point on the curve and that a P2SH buyer's script can spend. A name bought to
+any other listing's escrow hash becomes a listing that nobody can cancel.
 
 | Seat | Content |
 |---|---|
@@ -324,6 +327,12 @@ buyer and take the name.
 ## Accepted properties
 
 These properties follow from the design:
+
+- The escrow checks no buyer signature. A buy to a key off the curve, or to a script that can never
+  spend, loses the name for the buyer who paid. The seller is still paid.
+- A name bought to another listing's escrow hash makes a listing whose seller is that escrow. Its
+  seller can never cancel it, and its payout goes to that escrow's address. A buy or an expiry
+  still moves the name.
 
 - The trade share goes to the address that the buy transaction names. A buyer who builds the
   transaction can keep the trade share, and only pays less for the name.
