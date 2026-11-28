@@ -7,9 +7,8 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use crossterm::style::{Color, Stylize};
 use dotk_listing::api;
-use dotk_listing::escrow::Registry;
+use dotk_listing::escrow::{Registry, Templates};
 use dotk_listing::verify::{self, Probe};
-use dotk_registry::compile::Template;
 use dotk_registry::verify::{MAINNET, Network, TESTNET_10};
 use node::Node;
 
@@ -20,8 +19,8 @@ const RETRY_DELAY: Duration = Duration::from_secs(15);
 const USAGE: &str = "\
 Usage: dotk-listing-verify [-q] [-s <node>] [--network <name>] [--name <name>] [--api <url>] [--market <url>]
 
-Proves that the listings that the dotk market serves run on the escrow in sil/, with exactly
-the terms that the market serves.
+Proves that the listings that the dotk market serves run on the escrows in sil/, with exactly
+the terms that the market serves. It proves listings of escrow versions 1, 2 and 3.
 
   -s <node>         Use this one Kaspa node, for example ws://127.0.0.1:17110 (wRPC Borsh).
                     Without it, the public resolver picks a node.
@@ -33,8 +32,7 @@ the terms that the market serves.
   -q                Print only each check's name and result, without explanations or pauses.
   -h                Show this help.
 
-Exit codes: 0 proven, 1 not proven, 2 could not run (for example, no node answered), 3 nothing to
-prove (the market serves only listings of other escrow versions).";
+Exit codes: 0 proven, 1 not proven, 2 could not run (for example, no node answered).";
 
 struct Args {
     network: &'static Network,
@@ -111,24 +109,25 @@ that the genesis gap gives the registry's covenant id, which this repository pin
     },
     Step {
         number: 2,
-        name: "The escrow compiles to the published template",
+        name: "Each escrow compiles to its published template",
         explanation: "\
-The verifier compiles sil/dotk_listing.v3.sil with silverscript v1.0.0 and compares the
-bytes around its state with sil/dotk_listing.v3.json. Every listing's escrow is this
-template with the listing's own state, so the template hash, which this repository
-pins, names the code that every listing runs.",
+The market serves listings of three escrow versions. For each version, the verifier
+compiles sil/dotk_listing.vN.sil with silverscript v1.0.0 and compares the bytes around
+its state with sil/dotk_listing.vN.json. Every listing's escrow is the template of its
+version with the listing's own state, so the template hash, which this repository pins
+for each version, names the code that every listing runs.",
     },
     Step {
         number: 3,
         name: "Every listing's terms rebuild to its escrow",
         explanation: "\
-For each listing, the verifier reads the terms that the market serves: seller, price,
-fee, listing share, window, venue and salt. It makes sure that the terms are ones a buy
-can pass, and writes them into the escrow state with the registry of step 1. The hash of that script
-is the escrow, the deed's owner. Every address and hash that the market serves for the
-listing must be the one that the terms give.
-
-A listing of another escrow version is counted, but not proven.",
+For each listing, the verifier reads the version and the terms that the market serves:
+seller, price, fee, listing share (version 3 only), window, venue and salt. It makes sure
+that the terms are ones a buy can pass under that version, and writes them into the
+escrow state of that version with the registry of step 1. The hash of that script is the
+escrow, the deed's owner. Every address and hash that the market serves for the listing
+must be the one that the terms give. A version 1 listing must pay the dotk venue of the
+network, which this repository pins. A listing under an unknown version fails.",
     },
     Step {
         number: 4,
@@ -138,8 +137,9 @@ The deed of a listed name is owned by the escrow's hash. The verifier computes t
 address of that deed and asks the Kaspa node whether it holds a UTXO with the
 registry's covenant id. Only the escrow of exactly these terms can own it, so a wrong
 term gives an address with no UTXO. It also makes sure that the reserve the market
-serves exists: exactly 1 KAS at the escrow, at output 1 of the listing transaction,
-with the DAA score that the expiry counts from.",
+serves exists: at the escrow, at output 1 of the listing transaction, with the DAA
+score that the expiry counts from. The reserve is exactly 1 KAS under version 3, which
+needs it, and exactly 0.5 KAS under versions 1 and 2, which can have none.",
     },
 ];
 
@@ -255,7 +255,7 @@ struct Chain<'a> {
     ui: &'a Ui,
     http: &'a reqwest::Client,
     args: &'a Args,
-    template: &'a Template,
+    templates: &'a Templates,
     registry: &'a Registry,
 }
 
@@ -279,7 +279,7 @@ impl Chain<'_> {
     async fn read(&self, node: Option<&Node>) -> Result<(Probe, verify::Found)> {
         let served = self.served().await?;
         let probe =
-            verify::probe(&served, self.template, self.registry, self.args.network).map_err(|e| anyhow::Error::new(Refuted(e)))?;
+            verify::probe(&served, self.templates, self.registry, self.args.network).map_err(|e| anyhow::Error::new(Refuted(e)))?;
         let found = match node {
             Some(node) => verify::by_address(node.utxos_at(&probe.addresses()).await?),
             None => verify::Found::new(),
@@ -318,25 +318,18 @@ async fn reconnected(ui: &Ui, node: Node) -> Result<Node> {
 
 fn rebuilt(probe: &Probe) -> String {
     match probe.listings.len() {
-        0 => "the market serves no listing of this escrow".to_string(),
-        n => format!("all {n} listings rebuild to the escrow they name"),
+        0 => "the market serves no listing".to_string(),
+        n => format!("all {n} listings rebuild to the escrow they name ({})", probe.versions()),
     }
 }
 
-fn others(probe: &Probe) -> String {
-    match probe.other_versions {
-        0 => String::new(),
-        n => format!("\n  {n} listings of another escrow version, which this repository does not cover"),
-    }
-}
-
-/// The listings proven, and those of another version, or `None` for a failed proof.
-async fn run(args: Args) -> Result<Option<(usize, usize)>> {
+/// The count of listings proven, or `None` for a failed proof.
+async fn run(args: Args) -> Result<Option<usize>> {
     let ui = Ui { quiet: args.quiet, color: colors_on(std::io::stdout().is_terminal()) };
     let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).build()?;
 
     ui.info(&format!("dotk.name listing verifier: proves that the listings that the dotk market serves on {}", args.network.name));
-    ui.info("run on the escrow in sil/, with exactly the terms that the market serves.\n");
+    ui.info("run on the escrows in sil/, with exactly the terms that the market serves.\n");
     ui.info(&format!("Reading the registry manifest from {}/genesis", args.api()));
     let manifest = dotk_registry::api::manifest(&http, &args.api()).await?;
     if args.node.is_none() {
@@ -359,10 +352,10 @@ async fn run(args: Args) -> Result<Option<(usize, usize)>> {
     };
 
     ui.announce(&STEPS[1]);
-    let template = match verify::check_escrow(&registry) {
-        Ok((template, detail)) => {
+    let templates = match verify::check_escrow(&registry) {
+        Ok((templates, detail)) => {
             ui.pass(&detail);
-            template
+            templates
         }
         Err(e) => {
             ui.fail(&e);
@@ -370,12 +363,12 @@ async fn run(args: Args) -> Result<Option<(usize, usize)>> {
         }
     };
 
-    let chain = Chain { ui: &ui, http: &http, args: &args, template: &template, registry: &registry };
+    let chain = Chain { ui: &ui, http: &http, args: &args, templates: &templates, registry: &registry };
 
     // Steps 3 and 4 each read the listings again, so a long pause at a prompt changes nothing.
     ui.announce(&STEPS[2]);
     match chain.read(None).await {
-        Ok((probe, _)) => ui.pass(&format!("{}{}", rebuilt(&probe), others(&probe))),
+        Ok((probe, _)) => ui.pass(&rebuilt(&probe)),
         Err(e) if e.is::<Refuted>() => {
             ui.fail(&e);
             ui.skip(&STEPS[3]);
@@ -388,9 +381,7 @@ async fn run(args: Args) -> Result<Option<(usize, usize)>> {
     ui.announce(&STEPS[3]);
     node = reconnected(&ui, node).await?;
     let on_chain = match chain.read_settled(&node).await {
-        Ok((probe, found)) => {
-            probe.check_chain(&found, &registry).map(|detail| (detail, (probe.listings.len(), probe.other_versions)))
-        }
+        Ok((probe, found)) => probe.check_chain(&found, &registry).map(|detail| (detail, probe.listings.len())),
         Err(e) if e.is::<Refuted>() => Err(e),
         Err(e) => return Err(e),
     };
@@ -418,24 +409,12 @@ async fn main() -> ExitCode {
     let quiet = args.quiet;
     let color = colors_on(std::io::stdout().is_terminal());
     match run(args).await {
-        Ok(Some((0, others))) if others > 0 => {
+        Ok(Some(proven)) => {
             if !quiet {
-                let result = format!(
-                    "RESULT: NOTHING TO PROVE. The market serves no listing of this escrow, and {others} of another escrow version."
-                );
-                println!("\n{}", paint(color, Color::Yellow, &result));
-            }
-            ExitCode::from(3)
-        }
-        Ok(Some((proven, others))) => {
-            if !quiet {
-                let mut result = match proven {
-                    0 => "RESULT: PROVEN. The market serves no listing of this escrow, so no listing claims it falsely.".to_string(),
-                    n => format!("RESULT: PROVEN. All {n} listings of this escrow run on it, with the terms that the market serves."),
+                let result = match proven {
+                    0 => "RESULT: PROVEN. The market serves no listing, so no listing claims an escrow falsely.".to_string(),
+                    n => format!("RESULT: PROVEN. All {n} listings run on their escrow, with the terms that the market serves."),
                 };
-                if others > 0 {
-                    result.push_str(&format!(" {others} listings of another escrow version are not proven."));
-                }
                 println!("\n{}", paint(color, Color::Green, &result));
             }
             ExitCode::SUCCESS

@@ -1,7 +1,7 @@
 //! A true market answer proves, and every tampered or wrong answer fails.
 
 use dotk_listing::api;
-use dotk_listing::escrow::{self, ECDSA_EVEN, ECDSA_ODD, FEE_CAP_DIVISOR, KAS, Listing, MIN_FEE, RESERVE, SCHNORR, SCRIPT_HASH};
+use dotk_listing::escrow::{self, ECDSA_EVEN, ECDSA_ODD, FEE_CAP_DIVISOR, KAS, Listing, MIN_FEE, SCHNORR, SCRIPT_HASH, Version};
 use dotk_listing::verify;
 use dotk_registry::hex;
 use dotk_registry::verify::MAINNET;
@@ -30,8 +30,8 @@ fn utxos() -> Vec<verify::Utxo> {
 #[test]
 fn the_true_answer_proves() {
     assert!(proves(&served(), utxos()));
-    let probe = verify::probe(&served(), &TEMPLATE, &REGISTRY, &MAINNET).unwrap();
-    assert_eq!((probe.listings.len(), probe.other_versions), (2, 0));
+    let probe = verify::probe(&served(), &TEMPLATES, &REGISTRY, &MAINNET).unwrap();
+    assert_eq!(probe.listings.len(), 2);
 }
 
 #[test]
@@ -189,25 +189,14 @@ fn a_repeated_listing_fails() {
 }
 
 #[test]
-fn another_escrow_version_is_counted_and_not_proven() {
-    let mut s = served();
-    s[1].version = 2;
-    s[1].listing_share = None;
-    s[1].owner_hash = hex::encode(&[0x16; 32]);
-    let probe = verify::probe(&s, &TEMPLATE, &REGISTRY, &MAINNET).unwrap();
-    assert_eq!((probe.listings.len(), probe.other_versions), (1, 1));
-    assert!(proves(&s, chain(&listing())));
-}
-
-#[test]
 fn a_wrong_node_answer_fails() {
     let tampers: [Tamper<Vec<verify::Utxo>>; 8] = [
         ("no deed", |u| drop(u.remove(0))),
         ("a deed of another covenant", |u| u[0].covenant_id = Some([0x11; 32])),
         ("a deed without a covenant", |u| u[0].covenant_id = None),
         ("no reserve", |u| drop(u.remove(1))),
-        ("a reserve of another value", |u| u[1].amount = RESERVE + 1),
-        ("half a reserve", |u| u[1].amount = RESERVE / 2),
+        ("a reserve of another value", |u| u[1].amount += 1),
+        ("half a reserve", |u| u[1].amount /= 2),
         ("a reserve of another age", |u| u[1].daa_score += 1),
         ("a reserve at another output", |u| u[1].index = 2),
     ];
@@ -299,7 +288,7 @@ fn a_listing_without_its_reserve_fails() {
 
 #[test]
 fn a_listing_under_a_version_that_no_escrow_has_fails() {
-    for version in [0, escrow::VERSION + 1, 0xff] {
+    for version in [0, 4, 0xff] {
         let mut s = served();
         s[0].version = version;
         assert!(!proves(&s, utxos()), "version {version} proved");
@@ -311,6 +300,155 @@ fn a_lookup_proves_only_the_name_it_asked_for() {
     let alice = serve(&listing());
     verify::check_named(&alice, "alice").unwrap();
     assert!(verify::check_named(&alice, "bob").is_err(), "the listing of alice answered for bob");
-    let relabeled = api::Listing { version: 1, ..alice };
-    assert!(verify::check_named(&relabeled, "alice").is_err(), "a listing of another version answered a lookup");
+    let carol = serve(&listing_v1());
+    verify::check_named(&carol, "carol").unwrap();
+    assert!(proves(&[carol], chain(&listing_v1())), "a lookup of a v1 listing failed");
+}
+
+/// The listings of every version, in one answer.
+fn mixed() -> (Vec<api::Listing>, Vec<verify::Utxo>) {
+    let all = [listing(), other(), listing_v1(), listing_v2()];
+    (all.iter().map(serve).collect(), all.iter().flat_map(chain).collect())
+}
+
+#[test]
+fn listings_of_every_version_prove_together() {
+    let (s, u) = mixed();
+    assert!(proves(&s, u.clone()));
+    let probe = verify::probe(&s, &TEMPLATES, &REGISTRY, &MAINNET).unwrap();
+    assert_eq!(probe.versions(), "1 v1, 1 v2, 2 v3");
+    assert!(probe.check_chain(&verify::by_address(u), &REGISTRY).unwrap().contains("all 4 listings"));
+}
+
+/// A v1 listing as an older market serves it: without the fee, which the price gives.
+#[test]
+fn a_v1_listing_without_its_fee_proves() {
+    let mut s = serve(&listing_v1());
+    s.fee = None;
+    assert!(proves(&[s], chain(&listing_v1())));
+}
+
+#[test]
+fn a_tampered_v1_or_v2_listing_fails() {
+    let tampers: [Tamper<api::Listing>; 20] = [
+        ("price", |l| l.price += 1),
+        ("fee", |l| l.fee = l.fee.map(|f| f + 1)),
+        ("listing share", |l| l.listing_share = Some(0)),
+        ("window", |l| l.window += 1),
+        ("seller", |l| l.seller = hex::encode(&[0x12; 32])),
+        ("seller type", |l| l.seller_type = if l.seller_type == ECDSA_ODD { ECDSA_EVEN } else { ECDSA_ODD }),
+        ("venue", |l| l.venue = hex::encode(&[0x45; 32])),
+        ("venue type", |l| l.venue_type = if l.venue_type == ECDSA_ODD { ECDSA_EVEN } else { ECDSA_ODD }),
+        ("salt", |l| l.salt_txid = hex::encode(&[0x79; 32])),
+        ("salt index", |l| l.salt_index += 1),
+        ("name", |l| l.name = "carom".to_string()),
+        ("owner hash", |l| l.owner_hash = hex::encode(&[0x14; 32])),
+        ("escrow address", |l| l.escrow_address = l.seller_address.clone()),
+        ("deed address", |l| l.deed_address = l.escrow_address.clone()),
+        ("seller address", |l| l.seller_address = l.venue_address.clone().unwrap()),
+        ("venue address", |l| l.venue_address = Some(l.seller_address.clone())),
+        ("missing venue address", |l| l.venue_address = None),
+        ("version 3", |l| l.version = 3),
+        ("another old version", |l| l.version = if l.version == 1 { 2 } else { 1 }),
+        ("expiry", |l| l.expires_daa_score = Some(l.expires_daa_score.unwrap_or(RESERVE_DAA) + 1)),
+    ];
+    for l in [listing_v1(), listing_v2()] {
+        for (what, tamper) in tampers {
+            let mut s = serve(&l);
+            tamper(&mut s);
+            assert!(!proves(&[s], chain(&l)), "a {} listing with a changed {what} proved", l.version);
+        }
+    }
+    let mut s = serve(&listing_v2());
+    s.fee = None;
+    assert!(!proves(&[s], chain(&listing_v2())), "a v2 listing without its fee proved");
+}
+
+/// A v1 listing counts only at the dotk venue of the network, whatever its own escrow holds.
+#[test]
+fn a_v1_listing_at_another_venue_fails() {
+    let elsewhere = Listing { venue_type: ECDSA_EVEN, venue: listing().venue, ..listing_v1() };
+    elsewhere.check_terms().unwrap();
+    assert!(!proves(&[serve(&elsewhere)], chain(&elsewhere)), "a v1 listing at another venue proved");
+    let v2 = Listing { version: Version::V2, ..elsewhere };
+    assert!(proves(&[serve(&v2)], chain(&v2)), "a v2 listing pays any venue");
+}
+
+/// Terms that a buy under the listing's own version refuses fail, even when every served address
+/// and hash is the one they give.
+#[test]
+fn a_v1_or_v2_listing_that_nobody_can_buy_fails() {
+    let one = listing_v1();
+    let two = listing_v2();
+    let refused = [
+        ("a v1 price below 10 KAS", Listing { price: 10 * KAS - 50, fee: (10 * KAS - 50) / 50, ..one.clone() }),
+        ("a v1 fee off a fiftieth", Listing { fee: one.fee - 1, ..one.clone() }),
+        ("a v1 window of zero", Listing { window: 0, ..one.clone() }),
+        ("a v1 P2SH seller", Listing { seller_type: SCRIPT_HASH, seller: [0x5c; 32], ..one.clone() }),
+        ("a v1 seller key off the curve", Listing { seller_type: SCHNORR, seller: off_curve(), ..one }),
+        ("a v2 fee below the floor", Listing { fee: MIN_FEE - 1, ..two.clone() }),
+        ("a v2 fee above a tenth", Listing { fee: two.price / FEE_CAP_DIVISOR + 1, ..two.clone() }),
+        ("a v2 price below 2 KAS", Listing { price: 2 * KAS - 1, fee: MIN_FEE, ..two.clone() }),
+        ("a v2 P2SH venue", Listing { venue_type: SCRIPT_HASH, venue: [0x5d; 32], ..two.clone() }),
+        ("a v2 zero venue", Listing { venue_type: SCHNORR, venue: [0; 32], ..two.clone() }),
+        ("a v2 venue key off the curve", Listing { venue_type: SCHNORR, venue: off_curve(), ..two }),
+    ];
+    for (what, l) in refused {
+        assert!(!proves(&[serve(&l)], chain(&l)), "{what} proved");
+    }
+}
+
+/// A v1 or v2 listing can have no reserve, and then the market serves none. Every reserve that the
+/// node shows or the market serves must still be the one of the listing's version.
+#[test]
+fn a_v1_or_v2_reserve_is_optional_but_exact() {
+    for l in [listing_v1(), listing_v2()] {
+        let v = l.version;
+        let mut bare = serve(&l);
+        bare.reserve.daa_score = None;
+        bare.expires_daa_score = None;
+        let mut deed_only = chain(&l);
+        deed_only.remove(1);
+        assert!(proves(&[bare.clone()], deed_only.clone()), "a {v} listing without a reserve failed");
+        assert!(!proves(&[bare], chain(&l)), "a {v} reserve that the market hides proved");
+        assert!(!proves(&[serve(&l)], deed_only), "a served {v} reserve that the node does not show proved");
+
+        let tampers: [Tamper<Vec<verify::Utxo>>; 4] = [
+            ("the v3 reserve", |u| u[1].amount = Version::V3.reserve()),
+            ("a reserve one sompi short", |u| u[1].amount -= 1),
+            ("a reserve at another output", |u| u[1].index = 2),
+            ("a reserve of another age", |u| u[1].daa_score += 1),
+        ];
+        for (what, tamper) in tampers {
+            let mut u = chain(&l);
+            tamper(&mut u);
+            assert!(!proves(&[serve(&l)], u), "a {v} listing with {what} proved");
+        }
+    }
+    let mut u = chain(&listing());
+    u[1].amount = Version::V1.reserve();
+    assert!(!proves(&[serve(&listing())], u), "a v3 listing with the v1 reserve proved");
+}
+
+/// Each lie states other terms whole, with every address and hash recomputed from them, so only
+/// the node can refute it. That includes the same terms under another version.
+#[test]
+fn a_consistent_lie_about_a_v1_or_v2_term_fails_on_chain() {
+    let one = listing_v1();
+    let two = listing_v2();
+    let lies = [
+        (one.clone(), Listing { price: one.price + 50, fee: (one.price + 50) / 50, ..one.clone() }),
+        (one.clone(), Listing { window: one.window + 1, ..one.clone() }),
+        (one.clone(), Listing { seller_type: ECDSA_EVEN, ..one.clone() }),
+        (one.clone(), Listing { salt_index: 3, ..one.clone() }),
+        (one.clone(), Listing { version: Version::V2, ..one.clone() }),
+        (two.clone(), Listing { fee: two.fee + 1, ..two.clone() }),
+        (two.clone(), Listing { window: 1, ..two.clone() }),
+        (two.clone(), Listing { venue_type: ECDSA_ODD, ..two.clone() }),
+        (two.clone(), Listing { version: Version::V3, listing_share: two.fee, ..two.clone() }),
+    ];
+    for (truth, lie) in lies {
+        lie.check_terms().unwrap();
+        assert!(!proves(&[serve(&lie)], chain(&truth)), "a consistent lie {lie:?} proved");
+    }
 }

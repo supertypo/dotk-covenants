@@ -8,7 +8,7 @@ use dotk_registry::verify::{self as registry, Network};
 use kaspa_addresses::Address;
 
 use crate::api;
-use crate::escrow::{self, Listing, RESERVE, RESERVE_INDEX, Registry, VERSION};
+use crate::escrow::{self, Listing, RESERVE_INDEX, Registry, Templates, VERSIONS, Version};
 
 /// Step 1: the registry runs on its contracts, which gives the deed template.
 pub fn check_registry(manifest: &Manifest, network: &Network) -> Result<(Registry, String)> {
@@ -20,23 +20,28 @@ pub fn check_registry(manifest: &Manifest, network: &Network) -> Result<(Registr
     Ok((Registry { covenant_id: id.as_bytes(), deed: t.deed }, detail))
 }
 
-/// Step 2: the escrow source compiles to the published template.
-pub fn check_escrow(r: &Registry) -> Result<(Template, String)> {
-    let ours = escrow::template(r)?;
-    let theirs = escrow::published()?;
-    ensure!(
-        ours.prefix() == theirs.prefix() && ours.suffix() == theirs.suffix() && ours.state_len == theirs.state_len,
-        "the escrow source compiles to template hash {}, but the artifact holds template hash {}",
-        hex::encode(&ours.template_hash()),
-        hex::encode(&theirs.template_hash())
-    );
-    let hash = hex::encode(&ours.template_hash());
-    ensure!(hash == escrow::TEMPLATE_HASH, "the escrow's template hash is {hash}, but this repository pins {}", escrow::TEMPLATE_HASH);
-    let detail = format!(
-        "the escrow source compiles to the published template\n  DotkListing template hash {hash} ({} bytes)",
-        ours.bytecode.len()
-    );
-    Ok((ours, detail))
+/// Step 2: each escrow source compiles to its published template, with the hash that this
+/// repository pins.
+pub fn check_escrow(r: &Registry) -> Result<(Templates, String)> {
+    let mut lines = vec!["every escrow source compiles to its published template".to_string()];
+    let mut ours = Vec::new();
+    for version in VERSIONS {
+        let fresh = escrow::template(version, r)?;
+        let theirs = escrow::published(version)?;
+        ensure!(
+            fresh.prefix() == theirs.prefix() && fresh.suffix() == theirs.suffix() && fresh.state_len == theirs.state_len,
+            "the {version} escrow source compiles to template hash {}, but the artifact holds template hash {}",
+            hex::encode(&fresh.template_hash()),
+            hex::encode(&theirs.template_hash())
+        );
+        let hash = hex::encode(&fresh.template_hash());
+        let pinned = version.template_hash();
+        ensure!(hash == pinned, "the {version} escrow's template hash is {hash}, but this repository pins {pinned}");
+        lines.push(format!("  {version} DotkListing template hash {hash} ({} bytes)", fresh.bytecode.len()));
+        ours.push(fresh);
+    }
+    let [v1, v2, v3]: [Template; 3] = ours.try_into().map_err(|_| anyhow!("three escrow versions"))?;
+    Ok((Templates::new(v1, v2, v3), lines.join("\n")))
 }
 
 fn equal(what: &str, served: &str, ours: &str) -> Result<()> {
@@ -44,15 +49,29 @@ fn equal(what: &str, served: &str, ours: &str) -> Result<()> {
     Ok(())
 }
 
-/// A served listing's terms, read from the hex the API serves.
+/// A served listing's terms, read from the hex the API serves. A v1 listing need not serve its
+/// fee, which follows from the price, and only a v3 listing serves a listing share.
 pub fn terms(l: &api::Listing) -> Result<Listing> {
+    let version = Version::from_byte(l.version)?;
+    let fee = match (version, l.fee) {
+        (Version::V1, fee) => fee.unwrap_or(l.price / escrow::V1_FEE_DIVISOR),
+        (_, Some(fee)) => fee,
+        (_, None) => anyhow::bail!("the API serves no fee"),
+    };
+    let listing_share = match (version, l.listing_share) {
+        (Version::V3, Some(share)) => share,
+        (Version::V3, None) => anyhow::bail!("the API serves no listing share"),
+        (_, Some(_)) => anyhow::bail!("the API serves a listing share for a {version} listing, which has none"),
+        (_, None) => 0,
+    };
     Ok(Listing {
+        version,
         name: l.name.clone(),
         seller_type: l.seller_type,
         seller: hex::decode32(&l.seller)?,
         price: l.price,
-        fee: l.fee.ok_or_else(|| anyhow!("the API serves no fee"))?,
-        listing_share: l.listing_share.ok_or_else(|| anyhow!("the API serves no listing share"))?,
+        fee,
+        listing_share,
         window: l.window,
         venue_type: l.venue_type,
         venue: hex::decode32(&l.venue)?,
@@ -65,6 +84,7 @@ pub fn terms(l: &api::Listing) -> Result<Listing> {
 #[derive(Debug, Clone)]
 pub struct Expected {
     pub name: String,
+    pub version: Version,
     pub deed: Address,
     pub escrow: Address,
     /// The listing transaction, whose output 0 is the deed and output 1 the reserve.
@@ -74,7 +94,7 @@ pub struct Expected {
 }
 
 /// Every claim of one listing that its terms settle, without the node.
-pub fn rebuild(l: &api::Listing, t: &Template, r: &Registry, network: &Network) -> Result<Expected> {
+pub fn rebuild(l: &api::Listing, t: &Templates, r: &Registry, network: &Network) -> Result<Expected> {
     let terms = terms(l)?;
     terms.check_terms()?;
     equal("the key", &l.key, &hex::encode(&terms.key()))?;
@@ -87,11 +107,15 @@ pub fn rebuild(l: &api::Listing, t: &Template, r: &Registry, network: &Network) 
     equal("the deed address", &l.deed_address, &deed.to_string())?;
     let seller = escrow::owner_address(terms.seller_type, &terms.seller, network.prefix)?;
     equal("the seller address", &l.seller_address, &seller.to_string())?;
-    let venue = match terms.listing_share {
-        0 => None,
-        _ => Some(escrow::owner_address(terms.venue_type, &terms.venue, network.prefix)?.to_string()),
+    let venue = match terms.has_venue() {
+        false => None,
+        true => Some(escrow::owner_address(terms.venue_type, &terms.venue, network.prefix)?.to_string()),
     };
     ensure!(l.venue_address == venue, "the API serves the venue address {:?}, but the terms give {venue:?}", l.venue_address);
+    if terms.version == Version::V1 {
+        let dotk = escrow::dotk_venue(network.name)?;
+        ensure!(venue.as_deref() == Some(dotk), "the v1 listing pays the venue {venue:?}, not the dotk venue {dotk}");
+    }
     equal("the reserve transaction", &l.reserve.txid, &l.listed_txid)?;
     ensure!(l.reserve.index == RESERVE_INDEX, "the API serves the reserve at output {}, not {RESERVE_INDEX}", l.reserve.index);
     let expires = l.reserve.daa_score.filter(|_| terms.window > 0).and_then(|daa| daa.checked_add(terms.window));
@@ -101,37 +125,39 @@ pub fn rebuild(l: &api::Listing, t: &Template, r: &Registry, network: &Network) 
         l.expires_daa_score
     );
     let listed_txid = hex::decode32(&l.listed_txid)?;
-    Ok(Expected { name: l.name.clone(), deed, escrow: escrow_address, listed_txid, reserve_daa: l.reserve.daa_score })
+    Ok(Expected {
+        name: l.name.clone(),
+        version: terms.version,
+        deed,
+        escrow: escrow_address,
+        listed_txid,
+        reserve_daa: l.reserve.daa_score,
+    })
 }
 
-/// The answer to a lookup of `name`: the listing of that name, under this escrow.
+/// The answer to a lookup of `name` is the listing of that name.
 pub fn check_named(l: &api::Listing, name: &str) -> Result<()> {
     ensure!(l.name == name, "asked for {name}, the market serves the listing of {}", l.name);
-    ensure!(l.version == VERSION, "the market serves a version {} listing of {name}, which this repository does not cover", l.version);
     Ok(())
 }
 
-/// The listings that this escrow covers, rebuilt, and the count of the others.
+/// The served listings, rebuilt.
 #[derive(Debug, Clone)]
 pub struct Probe {
     pub listings: Vec<Expected>,
-    pub other_versions: usize,
 }
 
-pub fn probe(served: &[api::Listing], t: &Template, r: &Registry, network: &Network) -> Result<Probe> {
+pub fn probe(served: &[api::Listing], t: &Templates, r: &Registry, network: &Network) -> Result<Probe> {
     let mut listings = Vec::new();
-    let mut other_versions = 0;
     let mut names = std::collections::HashSet::new();
     for l in served {
         ensure!(names.insert(l.name.as_str()), "the API serves two listings of {}", l.name);
-        ensure!(l.version <= VERSION && l.version >= 1, "the API serves {} under version {}, which no escrow has", l.name, l.version);
-        if l.version != VERSION {
-            other_versions += 1;
-            continue;
-        }
-        listings.push(rebuild(l, t, r, network).map_err(|e| e.context(format!("the listing of {}", l.name)))?);
+        let version =
+            Version::from_byte(l.version).map_err(|e| anyhow!("the API serves {} under version {}: {e}", l.name, l.version))?;
+        let expected = rebuild(l, t, r, network).map_err(|e| e.context(format!("the {version} listing of {}", l.name)))?;
+        listings.push(expected);
     }
-    Ok(Probe { listings, other_versions })
+    Ok(Probe { listings })
 }
 
 /// One UTXO in a node's answer.
@@ -157,6 +183,17 @@ pub fn by_address(utxos: impl IntoIterator<Item = Utxo>) -> Found {
 }
 
 impl Probe {
+    /// The count of listings under each version, for example `3 v1, 1 v3`.
+    pub fn versions(&self) -> String {
+        let counts: Vec<String> = VERSIONS
+            .iter()
+            .map(|v| (v, self.listings.iter().filter(|l| l.version == *v).count()))
+            .filter(|(_, n)| *n > 0)
+            .map(|(v, n)| format!("{n} {v}"))
+            .collect();
+        counts.join(", ")
+    }
+
     pub fn addresses(&self) -> Vec<Address> {
         self.listings.iter().flat_map(|l| [l.deed.clone(), l.escrow.clone()]).collect()
     }
@@ -164,21 +201,25 @@ impl Probe {
     /// The listings whose deed or reserve the node does not show as served.
     ///
     /// The deed must sit at output 0 of the served listing transaction, and the reserve beside it at
-    /// output 1. `expire` and the cancel that returns it take only that reserve, and while the
-    /// escrow holds the deed, no entrypoint has spent it. The market serves no listing without it.
+    /// output 1, with the reserve of the listing's version. `expire` and the cancel that returns it
+    /// take only that reserve, and while the escrow holds the deed, no entrypoint has spent it. The
+    /// market serves no v3 listing without it. A v1 or v2 listing can have no reserve, and then the
+    /// market serves none.
     pub fn missing(&self, found: &Found, r: &Registry) -> Vec<String> {
         let mut missing = Vec::new();
         for l in &self.listings {
             let deed = found
                 .get(&l.deed)
                 .and_then(|us| us.iter().find(|u| u.covenant_id == Some(r.covenant_id) && u.txid == l.listed_txid && u.index == 0));
+            let amount = l.version.reserve();
             let reserve = found
                 .get(&l.escrow)
-                .and_then(|us| us.iter().find(|u| u.txid == l.listed_txid && u.index == RESERVE_INDEX && u.amount == RESERVE));
+                .and_then(|us| us.iter().find(|u| u.txid == l.listed_txid && u.index == RESERVE_INDEX && u.amount == amount));
             let problem = match (deed, reserve, l.reserve_daa) {
                 (None, ..) => "no deed in its escrow at the listing transaction",
                 (Some(_), Some(_), None) => "a reserve that the market does not serve",
-                (Some(_), None, None) => "no reserve, which a listing needs",
+                (Some(_), None, None) if l.version.needs_reserve() => "no reserve, which a v3 listing needs",
+                (Some(_), None, None) => continue,
                 (Some(_), None, Some(_)) => "no reserve as served",
                 (Some(d), Some(u), Some(daa)) if u.daa_score != daa || d.daa_score != daa => "a reserve of another age",
                 _ => continue,
@@ -196,8 +237,8 @@ impl Probe {
             anyhow::bail!("{} of {} listings fail on chain, for example: {}", missing.len(), self.listings.len(), shown.join(", "));
         }
         Ok(match self.listings.len() {
-            0 => "no listing of this escrow to look up".to_string(),
-            n => format!("all {n} listings hold their deed in their escrow on chain"),
+            0 => "no listing to look up".to_string(),
+            n => format!("all {n} listings hold their deed in their escrow on chain ({})", self.versions()),
         })
     }
 }
