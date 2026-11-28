@@ -8,6 +8,9 @@ serves and sells. A venue is a party that receives a share of the fee of a sale.
 - `sil/dotk_listing.v3.json`, the compiled escrow, with the template hash
   `9ffee3e1383d51b5756abc515001b457e880a06b52c46f14c4a4a7fdeb8631b6`.
 
+Open every new listing under this version 3 escrow. The older versions 1 and 2 are in `sil/` too,
+because their listings are still open. [Older listings](#older-listings) describes them.
+
 The registry covenants are in [`../registry`](../registry), and
 [supertypo/dotk-core](https://github.com/supertypo/dotk-core) builds their transactions. The
 escrow compiles with silverscript v1.0.0, and its signature scripts encode with
@@ -331,6 +334,39 @@ These properties follow from the design:
 - A payer who signs under `SIGHASH_SINGLE` or `SIGHASH_NONE` can lose the name to a relayer.
 - A cancel can spend another UTXO at the escrow's address in place of the reserve. The reserve
   is then lost, because every entrypoint needs the deed in the escrow beside it.
+
+## Older listings
+
+The dotk market also serves listings of escrow versions 1 and 2. Nobody opens new listings under
+them, but their open listings stay valid. Each one closes under the script of its own version,
+with that version's entrypoints and output seats. The sources and the compiled templates are in
+`sil/`, and the verifier proves these listings as it proves version 3 listings.
+
+| | Version 1 | Version 2 |
+|---|---|---|
+| Source | `sil/dotk_listing.v1.sil` | `sil/dotk_listing.v2.sil` |
+| Template hash | `2ea06ef7c56f9e82562a54cdadde34a4ed3c90b04cb83a4f765abba7cce82f85` | `cfc5bc3f94cb3c8d80b30091adaa126ce159e076e72aa13952ac3bde7de179e4` |
+| Script length | 2369 bytes | 2401 bytes |
+| State | 242 bytes: fields 1 to 7 and 10 to 14 of the version 3 table | 251 bytes: fields 1 to 8 and 10 to 14 of the version 3 table |
+| Price | From 10 KAS to 80,000,000 KAS | From 2 KAS to 80,000,000 KAS |
+| Fee | The price divided by 50, rounded down. The state holds no fee. | From 0.2 KAS to the price divided by 10 |
+| Listing share | None. The venue takes the whole fee. | None. The venue takes the whole fee. |
+| Window | From 1 to `4294967295` | From 0, which never expires, to `4294967295` |
+| Seller and venue | A schnorr or ECDSA key on the curve. No P2SH party, and never a zero venue. | The same as version 1 |
+| Venue rule | The dotk market serves the listing only if the venue is the dotk venue of the network | Any venue |
+| Reserve | 0.5 KAS at output 1, if the listing has one. `expire` pays it to the party that runs it. | The same as version 1 |
+| Payload | 50 bytes: no fee and no listing share | 58 bytes: no listing share |
+
+In both state tables the fields keep the order of the version 3 table. Field 9, the listing
+share, is not in either, and version 1 also has no field 8, the fee. A payload of version 1 or 2
+has the layout of the version 3 payload without those fields, and states its own version at byte
+4.
+
+The dotk venue is `kaspa:qzecl0sx3cdc22xsqkdlmh3qmyp59x8kqswgwrq77znjukzdg59rc7jhsnrsl` on mainnet
+and `kaspatest:qzjyud0ppveauecdxzudylz6zyd6hprzu548q8qcw8eue64azvda2dhpelynx` on testnet-10. The
+tests `a_fixed_v1_listing_keeps_its_escrow_and_payload` and
+`a_fixed_v2_listing_keeps_its_escrow_and_payload` in `tests/escrow.rs` give one listing of each
+version, to test an encoder against.
 
 ## Make sure that the dotk market shows your listing
 

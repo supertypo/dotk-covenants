@@ -4,9 +4,13 @@ The sale escrow of the dotk market, which sells `.k` names of the [dotk.name](ht
 registry on Kaspa, and a verifier that proves the listings that the market serves.
 
 `sil/dotk_listing.v3.sil` holds one listed name until a buyer pays the price, the seller cancels,
-or the listing's window passes. `sil/dotk_listing.v3.json` is the source compiled. Every listing
-runs this template with its own terms in the state. [GUIDE.md](GUIDE.md) tells a venue how to open
-listings, and how to buy, cancel and expire them.
+or the listing's window passes. `sil/dotk_listing.v3.json` is the source compiled. Every new
+listing runs this template with its own terms in the state. [GUIDE.md](GUIDE.md) tells a venue how
+to open listings, and how to buy, cancel and expire them.
+
+The market also serves open listings of the older escrow versions 1 and 2. Their sources and
+templates are `sil/dotk_listing.v1.sil`, `sil/dotk_listing.v1.json`, `sil/dotk_listing.v2.sil`
+and `sil/dotk_listing.v2.json`. Each listing runs the template of its own version.
 
 ## Verify the listings
 
@@ -23,12 +27,16 @@ whole repository. It proves four facts:
 
 1. The registry runs on its contracts, as `../registry` proves it. This gives the registry's
    covenant id and its deed template, which every escrow state names.
-2. The escrow source compiles to the published template, whose hash this repository pins.
-3. The terms of every listing rebuild to its escrow. The terms are ones that a buy can pass, and
-   every address and hash that the market serves for the listing is the one that the terms give.
-4. Every listing's deed sits in its escrow on chain. Every listing's reserve exists as the market
-   serves it, with exactly 1 KAS, at output 1 of the listing transaction, with the DAA score that
-   the expiry counts from.
+2. Each escrow source, of versions 1, 2 and 3, compiles to its published template. This
+   repository pins the template hash of each version.
+3. The terms of every listing rebuild to the escrow of its version. The terms are ones that a buy
+   under that version can pass, and every address and hash that the market serves for the
+   listing is the one that the terms give. A version 1 listing must pay the dotk venue of the
+   network, which this repository pins. A listing under an unknown version fails the proof.
+4. Every listing's deed sits in its escrow on chain. Every reserve that the market serves exists
+   at output 1 of the listing transaction, with the DAA score that the expiry counts from. A
+   reserve holds exactly 1 KAS under version 3 and exactly 0.5 KAS under versions 1 and 2. A
+   version 3 listing must have its reserve. A version 1 or 2 listing can have none.
 
 The escrow's hash commits to every term, so a deed that the node shows at that escrow proves the
 served terms exactly. The verifier reads the listings from the dotk market API and checks each
@@ -36,10 +44,8 @@ one against a Kaspa node. You trust only the SilverScript compiler, the pinned r
 and the node.
 
 The proof covers the listings that the market serves. It cannot show that the market serves every
-listing on chain. A listing of another escrow version is counted, but not proven. Before each
-step, the verifier explains the check and waits for a key press. Its exit code is 0 for proven
-listings, 1 for a failed step, 2 for a run that did not finish, and 3 for a market that serves
-listings of other escrow versions only.
+listing on chain. Before each step, the verifier explains the check and waits for a key press.
+Its exit code is 0 for proven listings, 1 for a failed step, and 2 for a run that did not finish.
 
 | Option | Effect |
 |---|---|
@@ -50,6 +56,6 @@ listings of other escrow versions only.
 | `--market <url>` | Read the listings from this API, by default `https://market-api.dotk.name/v1` |
 | `-q` | Print only the name and result of each check |
 
-`cargo test` shows that the published artifact is the source compiled, that the state encoder
+`cargo test` shows that each published artifact is its source compiled, that the state encoder
 writes what the compiler writes, and that every tampered or wrong answer from the API or the node
 fails the proof.
