@@ -4,7 +4,8 @@ The covenant contracts of the [dotk.name](https://dotk.name) registry, which hol
 Kaspa, and a verifier that proves that the mainnet registry runs on them.
 
 `sil/dotk_gap.sil` holds the open intervals of unregistered names, and `sil/dotk_deed.sil` holds one
-registered name and its owner. The [developers page](https://dotk.name/developers) explains the
+registered name and its owner. `sil/v2/` holds the gap, the deed and the commit of the registry
+that replaces it, with its names carried over from a Merkle root and a registration in two steps. The [developers page](https://dotk.name/developers) explains the
 design. The rest of the project is at [supertypo/dotk](https://github.com/supertypo/dotk).
 
 ## Verify the mainnet registry
