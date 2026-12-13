@@ -13,7 +13,7 @@ because their listings are still open. [Older listings](#older-listings) describ
 
 The registry covenants are in [`../registry`](../registry), and
 [supertypo/dotk-core](https://github.com/supertypo/dotk-core) builds their transactions. The
-escrow compiles with silverscript v1.0.0, and its signature scripts encode with
+escrow compiles with silverscript v1.0.2, and its signature scripts encode with
 `silverscript-abi` at the same tag.
 
 ## How a listing works
@@ -185,7 +185,7 @@ The seller's address is `kaspa:qp3vpgzxmtxwsmwaqdpud578c7wzyz96pkwfeuj2d5zx6gwjr
 and the venue's address is `kaspa:qypf38qtwm94vwt3lhymauc7cpkr2c8nyjwka609mq79wcj4jms97mcenm33gaa`.
 
 To make sure that your encoder is correct, compile `sil/dotk_listing.v3.sil` with silverscript
-v1.0.0, with the 14 values as constructor arguments. The bytecode must be the same as your script.
+v1.0.2, with the 14 values as constructor arguments. The bytecode must be the same as your script.
 A Rust program can instead call `escrow::escrow` and `escrow::escrow_address` in this crate.
 
 ## Approvals

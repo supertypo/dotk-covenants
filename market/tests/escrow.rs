@@ -44,8 +44,11 @@ fn each_artifact_is_its_source_compiled() {
     for version in VERSIONS {
         let ctor = sample_ctor(version);
         let contract = compile_contract(version.source(), &ctor, CompileOptions::default()).unwrap();
-        let ours = serde_json::to_value(sil_abi_artifact_from_compiled(&contract, &ctor).unwrap()).unwrap();
-        let published: serde_json::Value = serde_json::from_str(version.artifact()).unwrap();
+        let mut ours = serde_json::to_value(sil_abi_artifact_from_compiled(&contract, &ctor).unwrap()).unwrap();
+        let mut published: serde_json::Value = serde_json::from_str(version.artifact()).unwrap();
+        // silverscript v1.0.0 compiled the escrow, and v1.0.2 reproduces its bytes and ABI but for this label.
+        assert_eq!(published.as_object_mut().unwrap().remove("compiler_version"), Some("0.1.0".into()), "{version}");
+        ours.as_object_mut().unwrap().remove("compiler_version");
         assert_eq!(ours, published, "{version}");
     }
 }

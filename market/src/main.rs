@@ -112,7 +112,7 @@ that the genesis gap gives the registry's covenant id, which this repository pin
         name: "Each escrow compiles to its published template",
         explanation: "\
 The market serves listings of three escrow versions. For each version, the verifier
-compiles sil/dotk_listing.vN.sil with silverscript v1.0.0 and compares the bytes around
+compiles sil/dotk_listing.vN.sil with silverscript v1.0.2 and compares the bytes around
 its state with sil/dotk_listing.vN.json. Every listing's escrow is the template of its
 version with the listing's own state, so the template hash, which this repository pins
 for each version, names the code that every listing runs.",

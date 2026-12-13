@@ -65,7 +65,7 @@ const STEPS: [Step; 4] = [
         number: 1,
         name: "The contracts compile to the deployed bytecode",
         explanation: "\
-The verifier compiles sil/dotk_gap.sil and sil/dotk_deed.sil with silverscript v1.0.0,
+The verifier compiles sil/dotk_gap.sil and sil/dotk_deed.sil with silverscript v1.0.2,
 with the registry's parameters (fees, bond, deposit, gap value, eviction time and
 the devfund script) built into the bytecode, exactly as the deployment did.
 
