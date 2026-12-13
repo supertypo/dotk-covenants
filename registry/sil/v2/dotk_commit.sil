@@ -53,6 +53,7 @@ contract DotkCommit(
         byte[] deedPrefix,
         byte[] deedSuffix
     ) {
+        require(this.activeInputIndex == 1);
         requireFunder(funderSpk, funderIdx);
         require(blake3(byte[](DOMAIN) + name_ + byte[](ownerType_) + byte[](owner_) + funderSpk + byte[](cardHash) + byte[](salt)) == commitment);
 

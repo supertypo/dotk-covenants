@@ -78,6 +78,7 @@ contract DotkGap(
     byte[32] constant ZERO32 = byte[32](0x0000000000000000000000000000000000000000000000000000000000000000);
     int constant MAX_NAME_LEN = 32;   // the longest name, which also bounds the unrolled loop
     int constant MAX_DEPTH = 16;      // the deepest migration proof, for up to 65,536 leaves
+    int constant MAX_LEAVES = 65536;  // 2^MAX_DEPTH
     int constant CH_HYPHEN = 0x2d;
     int constant CH_0 = 0x30;
     int constant CH_9 = 0x39;
@@ -162,7 +163,7 @@ contract DotkGap(
         require(this.activeInputIndex == 0);
         require(tx.daa >= CUTOFF_DAA);
         require(next == 0);
-        require(newCount > 0);
+        require(newCount > 0 && newCount <= MAX_LEAVES);
         // Always true. It compiles PREDECESSOR into the template, so the covenant id commits to it.
         require(PREDECESSOR != ZERO32 || true);
         require(witness >= 0 && witness < tx.inputs.length);
@@ -263,7 +264,7 @@ contract DotkGap(
         requireInside(key);
 
         byte[32] self = OpInputCovenantId(0);
-        require(commitIdx > 0 && commitIdx < tx.inputs.length);
+        require(commitIdx == 1);
         CommitState c = readInputStateWithTemplate(commitIdx, COMMIT_PREFIX_LEN, COMMIT_SUFFIX_LEN, COMMIT_HASH);
         require(c.commitment == blake3(byte[](DOMAIN) + name_ + byte[](ownerType_) + byte[](owner_) + funderSpk + byte[](cardHash) + byte[](salt)));
         require(c.funder == blake3(funderSpk));
