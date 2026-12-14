@@ -62,6 +62,11 @@ async fn get<T: serde::de::DeserializeOwned>(http: &reqwest::Client, url: &str) 
     res.json().await.map(Some).with_context(|| format!("reading the answer of GET {url}"))
 }
 
+/// The registry manifest, as JSON, because a successor's manifest has a shape of its own.
+pub async fn genesis(http: &reqwest::Client, api: &str) -> Result<serde_json::Value> {
+    get(http, &format!("{api}/genesis")).await?.ok_or_else(|| anyhow!("{api}/genesis answers 404"))
+}
+
 /// Every listing that the market serves, page by page.
 pub async fn listings(http: &reqwest::Client, api: &str) -> Result<Vec<Listing>> {
     let base = reqwest::Url::parse(&format!("{api}/listings"))?;

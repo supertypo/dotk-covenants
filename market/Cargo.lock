@@ -1359,14 +1359,16 @@ dependencies = [
  "crossterm",
  "dotk-registry",
  "kaspa-addresses",
+ "kaspa-consensus-core",
  "kaspa-rpc-core",
  "kaspa-wrpc-client",
  "reqwest",
  "secp256k1",
  "serde",
  "serde_json",
- "silverscript-abi",
- "silverscript-lang",
+ "silverscript-abi 1.0.2 (git+https://github.com/kaspanet/silverscript?tag=v1.0.2)",
+ "silverscript-lang 1.0.2 (git+https://github.com/kaspanet/silverscript?tag=v1.0.2)",
+ "silverscript-lang 1.0.2 (git+https://github.com/supertypo/silverscript?rev=e74a7eb56e901b447c4ad57a1972e2b45fd58e11)",
  "tokio",
 ]
 
@@ -1386,8 +1388,8 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "silverscript-abi",
- "silverscript-lang",
+ "silverscript-abi 1.0.2 (git+https://github.com/kaspanet/silverscript?tag=v1.0.2)",
+ "silverscript-lang 1.0.2 (git+https://github.com/kaspanet/silverscript?tag=v1.0.2)",
  "tokio",
 ]
 
@@ -4327,7 +4329,21 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
- "silverscript-core",
+ "silverscript-core 1.0.2 (git+https://github.com/kaspanet/silverscript?tag=v1.0.2)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "silverscript-abi"
+version = "1.0.2"
+source = "git+https://github.com/supertypo/silverscript?rev=e74a7eb56e901b447c4ad57a1972e2b45fd58e11#e74a7eb56e901b447c4ad57a1972e2b45fd58e11"
+dependencies = [
+ "faster-hex 0.10.1",
+ "kaspa-txscript",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "silverscript-core 1.0.2 (git+https://github.com/supertypo/silverscript?rev=e74a7eb56e901b447c4ad57a1972e2b45fd58e11)",
  "thiserror 1.0.69",
 ]
 
@@ -4335,6 +4351,15 @@ dependencies = [
 name = "silverscript-core"
 version = "1.0.2"
 source = "git+https://github.com/kaspanet/silverscript?tag=v1.0.2#7eb04634bfbae5350c1808efc7e34c4efa7f93af"
+dependencies = [
+ "blake3",
+ "kaspa-txscript",
+]
+
+[[package]]
+name = "silverscript-core"
+version = "1.0.2"
+source = "git+https://github.com/supertypo/silverscript?rev=e74a7eb56e901b447c4ad57a1972e2b45fd58e11#e74a7eb56e901b447c4ad57a1972e2b45fd58e11"
 dependencies = [
  "blake3",
  "kaspa-txscript",
@@ -4362,8 +4387,35 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "silverscript-abi",
- "silverscript-core",
+ "silverscript-abi 1.0.2 (git+https://github.com/kaspanet/silverscript?tag=v1.0.2)",
+ "silverscript-core 1.0.2 (git+https://github.com/kaspanet/silverscript?tag=v1.0.2)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "silverscript-lang"
+version = "1.0.2"
+source = "git+https://github.com/supertypo/silverscript?rev=e74a7eb56e901b447c4ad57a1972e2b45fd58e11#e74a7eb56e901b447c4ad57a1972e2b45fd58e11"
+dependencies = [
+ "blake2b_simd",
+ "blake3",
+ "chrono",
+ "clap",
+ "faster-hex 0.10.1",
+ "indexmap 2.14.2",
+ "kaspa-consensus-core",
+ "kaspa-txscript",
+ "kaspa-txscript-errors",
+ "kaspa-txscript-zk-sdk",
+ "pest",
+ "pest_derive",
+ "rand 0.8.8",
+ "secp256k1",
+ "semver",
+ "serde",
+ "serde_json",
+ "silverscript-abi 1.0.2 (git+https://github.com/supertypo/silverscript?rev=e74a7eb56e901b447c4ad57a1972e2b45fd58e11)",
+ "silverscript-core 1.0.2 (git+https://github.com/supertypo/silverscript?rev=e74a7eb56e901b447c4ad57a1972e2b45fd58e11)",
  "thiserror 1.0.69",
 ]
 

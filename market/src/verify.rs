@@ -99,7 +99,14 @@ pub fn rebuild(l: &api::Listing, t: &Templates, r: &Registry, network: &Network)
     let terms = terms(l)?;
     terms.check_terms()?;
     equal("the key", &l.key, &hex::encode(&terms.key()))?;
-    equal("the registry covenant id", &l.registry_covenant_id, network.registry_covenant_id)?;
+    let registry_covenant_id = hex::encode(&r.covenant_id);
+    equal("the registry covenant id", &l.registry_covenant_id, &registry_covenant_id)?;
+    // Step 1 proved the network's registry or its successor, whose deeds list under v3 alone.
+    ensure!(
+        registry_covenant_id == network.registry_covenant_id || terms.version == Version::V3,
+        "a deed of the successor registry lists under v3 alone, not {}",
+        terms.version
+    );
     let e = escrow::escrow(t, &terms, r)?;
     equal("the owner hash", &l.owner_hash, &hex::encode(&e.owner_hash))?;
     let escrow_address = escrow::escrow_address(&e, network.prefix);

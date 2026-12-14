@@ -4,10 +4,11 @@ use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use crossterm::style::{Color, Stylize};
 use dotk_listing::api;
 use dotk_listing::escrow::{Registry, Templates};
+use dotk_listing::successor;
 use dotk_listing::verify::{self, Probe};
 use dotk_registry::verify::{MAINNET, Network, TESTNET_10};
 use node::Node;
@@ -20,7 +21,8 @@ const USAGE: &str = "\
 Usage: dotk-listing-verify [-q] [-s <node>] [--network <name>] [--name <name>] [--api <url>] [--market <url>]
 
 Proves that the listings that the dotk market serves run on the escrows in sil/, with exactly
-the terms that the market serves. It proves listings of escrow versions 1, 2 and 3.
+the terms that the market serves. It proves listings of escrow versions 1, 2 and 3, and the
+version 3 listings of the registry that replaces the network's registry.
 
   -s <node>         Use this one Kaspa node, for example ws://127.0.0.1:17110 (wRPC Borsh).
                     Without it, the public resolver picks a node.
@@ -105,7 +107,12 @@ A listing holds a name's deed, and the escrow names the registry's covenant id a
 deed template in its state. The verifier proves both first, with the registry
 verifier in ../registry: it compiles sil/dotk_gap.sil and sil/dotk_deed.sil with the
 registry's parameters, compares the result with the deployed bytecode, and makes sure
-that the genesis gap gives the registry's covenant id, which this repository pins.",
+that the genesis gap gives the registry's covenant id, which this repository pins.
+Where the API serves the manifest of the registry that replaces it, the verifier
+compiles sil/v2 of the registry verifier with the silverscript fork that Cargo.toml
+pins, and makes sure that the new registry replaces the pinned one and that its
+covenant id is the one that this repository pins for it. Its deeds list under
+version 3 alone.",
     },
     Step {
         number: 2,
@@ -323,6 +330,31 @@ fn rebuilt(probe: &Probe) -> String {
     }
 }
 
+/// The manifest that `/genesis` serves: the network's registry, or its successor after the
+/// switchover.
+enum Manifest {
+    Registry(Box<dotk_registry::api::Manifest>),
+    Successor(Box<successor::Manifest>),
+}
+
+impl Manifest {
+    fn parse(json: serde_json::Value) -> Result<Self> {
+        Ok(if successor::is_successor(&json) {
+            Self::Successor(serde_json::from_value(json).context("reading the successor manifest")?)
+        } else {
+            Self::Registry(serde_json::from_value(json).context("reading the registry manifest")?)
+        })
+    }
+
+    /// Step 1.
+    fn check(&self, network: &Network) -> Result<(Registry, String)> {
+        match self {
+            Self::Registry(m) => verify::check_registry(m, network),
+            Self::Successor(m) => successor::check(m, network, successor::pinned(network)),
+        }
+    }
+}
+
 /// The count of listings proven, or `None` for a failed proof.
 async fn run(args: Args) -> Result<Option<usize>> {
     let ui = Ui { quiet: args.quiet, color: colors_on(std::io::stdout().is_terminal()) };
@@ -331,7 +363,7 @@ async fn run(args: Args) -> Result<Option<usize>> {
     ui.info(&format!("dotk.name listing verifier: proves that the listings that the dotk market serves on {}", args.network.name));
     ui.info("run on the escrows in sil/, with exactly the terms that the market serves.\n");
     ui.info(&format!("Reading the registry manifest from {}/genesis", args.api()));
-    let manifest = dotk_registry::api::manifest(&http, &args.api()).await?;
+    let manifest = Manifest::parse(api::genesis(&http, &args.api()).await?)?;
     if args.node.is_none() {
         let warning = "No node specified. A public node is used. It can be slow or unstable. See README.md";
         eprintln!("{}", paint(colors_on(std::io::stderr().is_terminal()), Color::Yellow, warning));
@@ -340,7 +372,7 @@ async fn run(args: Args) -> Result<Option<usize>> {
     ui.info(&format!("Kaspa node: {} (kaspad {})", node.url, node.version));
 
     ui.announce(&STEPS[0]);
-    let registry = match verify::check_registry(&manifest, args.network) {
+    let registry = match manifest.check(args.network) {
         Ok((registry, detail)) => {
             ui.pass(&detail);
             registry

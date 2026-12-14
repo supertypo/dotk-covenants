@@ -2,4 +2,5 @@
 
 pub mod api;
 pub mod escrow;
+pub mod successor;
 pub mod verify;

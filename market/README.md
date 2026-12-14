@@ -1,7 +1,8 @@
 # The dotk market escrow
 
-The sale escrow of the dotk market, which sells `.k` names of the [dotk.name](https://dotk.name)
-registry on Kaspa, and a verifier that proves the listings that the market serves.
+This is the sale escrow of the dotk market. The market sells `.k` names of the
+[dotk.name](https://dotk.name) registry on Kaspa. A verifier proves the listings that the market
+serves.
 
 `sil/dotk_listing.v3.sil` holds one listed name until a buyer pays the price, the seller cancels,
 or the listing's window passes. `sil/dotk_listing.v3.json` is the source compiled. Every new
@@ -26,7 +27,11 @@ The verifier builds on the registry verifier in [`../registry`](../registry), so
 whole repository. It proves four facts:
 
 1. The registry runs on its contracts, as `../registry` proves it. This gives the registry's
-   covenant id and its deed template, which every escrow state names.
+   covenant id and its deed template, which every escrow state names. Where the dotk API serves
+   the registry that replaces it, the verifier compiles `../registry/sil/v2` with the silverscript
+   fork that `Cargo.toml` pins. It makes sure that the new registry replaces the pinned one, and
+   that its covenant id is the one that this repository pins for it. Its deeds list under version
+   3 alone.
 2. Each escrow source, of versions 1, 2 and 3, compiles to its published template. This
    repository pins the template hash of each version.
 3. The terms of every listing rebuild to the escrow of its version. The terms are ones that a buy
@@ -58,6 +63,6 @@ Its exit code is 0 for proven listings, 1 for a failed step, and 2 for a run tha
 | `--market <url>` | Read the listings from this API, by default `https://market-api.dotk.name/v1` |
 | `-q` | Print only the name and result of each check |
 
-`cargo test` shows that each published artifact is its source compiled, that the state encoder
-writes what the compiler writes, and that every tampered or wrong answer from the API or the node
+`cargo test` shows that each published artifact is its source compiled. It also shows that the
+state encoder writes what the compiler writes. A tampered or wrong answer from the API or the node
 fails the proof.
