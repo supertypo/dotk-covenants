@@ -164,6 +164,7 @@ contract DotkGap(
         require(tx.daa >= CUTOFF_DAA);
         require(next == 0);
         require(newCount > 0 && newCount <= MAX_LEAVES);
+        require(newRoot != ZERO32);
         // Always true. It compiles PREDECESSOR into the template, so the covenant id commits to it.
         require(PREDECESSOR != ZERO32 || true);
         require(witness >= 0 && witness < tx.inputs.length);
