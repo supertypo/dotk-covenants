@@ -44,8 +44,11 @@ fn each_artifact_is_its_source_compiled() {
     for version in VERSIONS {
         let ctor = sample_ctor(version);
         let contract = compile_contract(version.source(), &ctor, CompileOptions::default()).unwrap();
-        let ours = serde_json::to_value(sil_abi_artifact_from_compiled(&contract, &ctor).unwrap()).unwrap();
-        let published: serde_json::Value = serde_json::from_str(version.artifact()).unwrap();
+        let mut ours = serde_json::to_value(sil_abi_artifact_from_compiled(&contract, &ctor).unwrap()).unwrap();
+        let mut published: serde_json::Value = serde_json::from_str(version.artifact()).unwrap();
+        // silverscript v1.0.0 compiled the escrow, and v1.0.2 reproduces its bytes and ABI but for this label.
+        assert_eq!(published.as_object_mut().unwrap().remove("compiler_version"), Some("0.1.0".into()), "{version}");
+        ours.as_object_mut().unwrap().remove("compiler_version");
         assert_eq!(ours, published, "{version}");
     }
 }
@@ -368,7 +371,9 @@ fn the_dotk_venue_is_the_mainnet_venue_or_the_registrys_devfund() {
     let even = escrow::dotk_venue("testnet-11", &format!("2102{x}ab"), TESTNET_10.prefix).unwrap();
     let key = hex::decode32(x).unwrap();
     assert_eq!(even, escrow::owner_address(escrow::ECDSA_EVEN, &key, TESTNET_10.prefix).unwrap().to_string());
-    for bad in ["", "51", &format!("aa20{x}87"), &format!("2104{x}ab")] {
+    let script = escrow::dotk_venue("testnet-11", &format!("aa20{x}87"), TESTNET_10.prefix).unwrap();
+    assert_eq!(script, escrow::owner_address(escrow::SCRIPT_HASH, &key, TESTNET_10.prefix).unwrap().to_string());
+    for bad in ["", "51", &format!("aa21{x}87"), &format!("2104{x}ab")] {
         assert!(escrow::dotk_venue("testnet-11", bad, TESTNET_10.prefix).is_err(), "{bad}");
     }
 }

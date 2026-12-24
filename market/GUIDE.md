@@ -8,13 +8,19 @@ serves and sells. A venue is a party that receives a share of the fee of a sale.
 - `sil/dotk_listing.v3.json`, the compiled escrow, with the template hash
   `9ffee3e1383d51b5756abc515001b457e880a06b52c46f14c4a4a7fdeb8631b6`.
 
-Open every new listing under this version 3 escrow. The older versions 1 and 2 are in `sil/` too,
-because their listings are still open. [Older listings](#older-listings) describes them.
+Open every listing under this version 3 escrow. The older versions 1 and 2 list no deed of the
+current registry. [Older listings](#older-listings) describes them.
+
+The dotk registry moved to a new registry with a covenant id of its own, and every name moved with
+it. This guide calls it the current registry, and the one before it the old registry. A listing
+must name the current registry. If the escrow state of a listing holds the old covenant id or the
+old deed hash, no entrypoint can move the deed again, and the name is lost for good.
 
 The registry covenants are in [`../registry`](../registry), and
 [supertypo/dotk-core](https://github.com/supertypo/dotk-core) builds their transactions. The
-escrow compiles with silverscript v1.0.0, and its signature scripts encode with
-`silverscript-abi` at the same tag.
+escrow compiles with silverscript v1.0.2, and its signature scripts encode with
+`silverscript-abi` at the same tag. The deed of the current registry is in
+`../registry/sil/v2`, and it compiles with the silverscript fork that `Cargo.toml` pins.
 
 ## How a listing works
 
@@ -125,18 +131,24 @@ The state is these 14 fields in this order, each one as a data push. An integer 
 
 The name is the bare lowercase name, without `.k`, as the deed holds it. The salt is 36 bytes. The
 first 32 are the outpoint's transaction id, in the order that its hex shows them. Do not reverse
-them. The last 4 are the outpoint's index, little-endian. The index of a deed is always 0.
-Because of the salt, no two listings share an escrow.
+them. The last 4 are the outpoint's index, little-endian. Take the index from the deed's UTXO. It is
+1 for a deed that the move to the current registry made, until the first transfer of the name, and
+0 after every transfer and registration. With a wrong index, the dotk market never shows the
+listing. Because of the salt, no two listings share an escrow.
 
 Fields 10 to 13 depend on the network. The deed prefix and suffix lengths are the byte lengths of
 the deed template before and after its state.
 
 | Field | Mainnet | Testnet-10 |
 |---|---|---|
-| Registry covenant id | `ee2128c03dfac7f6d74734bb3c879bd999434c47a55945b8a6daae2a1e4a21de` | `4a4ca31ea28508021b899610bbc8fbcec4ebd6e6bf4f9c37dca0339fbda1442c` |
-| Deed template hash | `238a8d0a5af1ea136d50dd49973487929b8e713a84f1bd1650e97776b9a3f5a0` | `aaf7b98861ad13f70064e79521c86dccc388b96bd6ce68bf11be76129f518e69` |
+| Registry covenant id | `registryCovenantId` of `https://api.dotk.name/v1/genesis` | `registryCovenantId` of `https://api-tn10.dotk.name/v1/genesis` |
+| Deed template hash | `c6a9ffa01fca4aa45163f538375db3b8de935d013259faba75335cf87106c398` | The same |
 | Deed prefix length | 1 | 1 |
-| Deed suffix length | 3116 | 3116 |
+| Deed suffix length | 753 | 753 |
+
+The deed template depends on BOND alone, which is 0.5 KAS. The covenant id of the old mainnet
+registry is `ee2128c03dfac7f6d74734bb3c879bd999434c47a55945b8a6daae2a1e4a21de`. Never write it in a
+new listing.
 
 The escrow's owner hash is `blake2b-256(script)`, unkeyed, over the whole 2877-byte script. Its
 script public key is `OP_BLAKE2B <hash> OP_EQUAL` (`aa 20 <hash> 87`), and its address is the
@@ -144,7 +156,8 @@ P2SH address of that hash.
 
 ### Example
 
-This mainnet listing is the one in the test `a_fixed_listing_keeps_its_escrow` in
+This listing tests an encoder. It names the old mainnet registry, so fields 10 to 13 are not the
+ones of a new listing. It is the one in the test `a_fixed_listing_keeps_its_escrow` in
 `tests/escrow.rs`:
 
 | Term | Value |
@@ -185,7 +198,7 @@ The seller's address is `kaspa:qp3vpgzxmtxwsmwaqdpud578c7wzyz96pkwfeuj2d5zx6gwjr
 and the venue's address is `kaspa:qypf38qtwm94vwt3lhymauc7cpkr2c8nyjwka609mq79wcj4jms97mcenm33gaa`.
 
 To make sure that your encoder is correct, compile `sil/dotk_listing.v3.sil` with silverscript
-v1.0.0, with the 14 values as constructor arguments. The bytecode must be the same as your script.
+v1.0.2, with the 14 values as constructor arguments. The bytecode must be the same as your script.
 A Rust program can instead call `escrow::escrow` and `escrow::escrow_address` in this crate.
 
 ## Approvals
@@ -212,7 +225,7 @@ The listing transaction has this shape. Funding inputs and change come after the
 |---|---|
 | Input 0 | The seller's ACTIVE deed, through the registry's `transfer` with owner type `0x03` and the escrow's owner hash as the new owner. Compute budget 100. |
 | Input 1 | For a P2SH seller only: the witness input, and the transfer names witness index 1. A key seller signs the transfer instead, with `SIGHASH_ALL`. |
-| Output 0 | The deed continuation of exactly BOND, which is 1 KAS on mainnet. It goes to the deed address of the new state. It is bound to the registry covenant id, with input 0 as its authorizing input. |
+| Output 0 | The deed continuation of exactly BOND, which is 0.5 KAS (`50000000`). It goes to the deed address of the new state. It is bound to the registry covenant id, with input 0 as its authorizing input. |
 | Output 1 | The reserve: exactly 1 KAS (`100000000`) at the escrow's address. |
 | Payload | The listing payload below. |
 
@@ -346,10 +359,14 @@ These properties follow from the design:
 
 ## Older listings
 
-The dotk market also serves listings of escrow versions 1 and 2. Nobody opens new listings under
-them, but their open listings stay valid. Each one closes under the script of its own version,
-with that version's entrypoints and output seats. The sources and the compiled templates are in
-`sil/`, and the verifier proves these listings as it proves version 3 listings.
+Listings of the old registry are closed for sale. Each name went back to its seller in the current
+registry. What stays on chain is the old deed and the reserve, and the seller gets the reserve back
+with `cancel`. Never build a `buy` of an old listing, because the buyer then pays for a deed that no
+longer names anything.
+
+Escrow versions 1 and 2 exist on the old registry only. Each listing closes under the script of its
+own version, with that version's entrypoints and output seats. The sources and the compiled
+templates are in `sil/`.
 
 | | Version 1 | Version 2 |
 |---|---|---|
@@ -397,7 +414,7 @@ The body of the post is this:
   "sellerType": 0,
   "seller": "<the seller key or script hash, 64 hex characters>",
   "saltTxid": "<the deed outpoint's transaction id>",
-  "saltIndex": 0
+  "saltIndex": <the deed outpoint's index>
 }
 ```
 

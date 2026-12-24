@@ -5,14 +5,15 @@ use kaspa_addresses::{Address, Prefix, Version};
 use kaspa_consensus_core::hashing::covenant_id::covenant_id;
 use kaspa_consensus_core::tx::{ScriptPublicKey, TransactionOutpoint, TransactionOutput};
 use kaspa_rpc_core::RpcHash;
+use silverscript_abi::SilAbiArtifact;
 
-use crate::api::{KIND_ACTIVE, KIND_OWNER_UNKNOWN, KIND_PENDING, Manifest, Snapshot};
+use crate::api::{Deed, GenesisBinding, KIND_ACTIVE, KIND_OWNER_UNKNOWN, KIND_PENDING, Manifest, Snapshot};
 use crate::compile::{self, Template, Templates};
 use crate::hex;
 use crate::state::{self, KEY_MAX, KEY_MIN};
 
-/// A network and its registry's covenant id, pinned so an API cannot point the proof at another
-/// covenant.
+/// A network and the covenant id of its old registry, pinned so an API cannot point the proof at
+/// another covenant. `successor::SUCCESSORS` pins the registry that replaces it.
 pub struct Network {
     pub name: &'static str,
     pub prefix: Prefix,
@@ -33,7 +34,19 @@ pub const TESTNET_10: Network = Network {
 
 pub const REGISTRY_COVENANT_ID: &str = MAINNET.registry_covenant_id;
 
-fn published(abi: &silverscript_abi::SilAbiArtifact, what: &str) -> Result<Template> {
+/// An answer that its own content refutes, which fails the proof rather than the run.
+#[derive(Debug)]
+pub struct Refuted(pub anyhow::Error);
+
+impl std::fmt::Display for Refuted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for Refuted {}
+
+fn published(abi: &SilAbiArtifact, what: &str) -> Result<Template> {
     let mut contracts = abi.contracts.values();
     let (Some(contract), None) = (contracts.next(), contracts.next()) else {
         bail!("the {what} artifact must hold exactly one contract");
@@ -46,55 +59,51 @@ fn published(abi: &silverscript_abi::SilAbiArtifact, what: &str) -> Result<Templ
     Ok(Template { bytecode: c.bytecode.clone(), state_start: c.state_span.offset, state_len: c.state_span.len })
 }
 
-/// Step 1: the contracts compile to the published bytecode.
-pub fn check_compile(manifest: &Manifest) -> Result<(Templates, String)> {
-    check_compile_on(manifest, &MAINNET)
+/// The compiled template is the published one, byte for byte, and has the hash that the manifest
+/// names. Gives the hash.
+pub(crate) fn check_template(what: &str, ours: &Template, abi: &SilAbiArtifact, named: &str) -> Result<String> {
+    let theirs = published(abi, what)?;
+    let hash = hex::encode(&ours.template_hash());
+    ensure!(
+        *ours == theirs,
+        "{what} compiles to {} bytes with template hash {hash}, but the deployment publishes {} bytes with template hash {}",
+        ours.bytecode.len(),
+        theirs.bytecode.len(),
+        hex::encode(&theirs.template_hash())
+    );
+    ensure!(hash == named, "{what} template hash is {hash}, but the deployment names {named}");
+    Ok(hash)
 }
 
-pub fn check_compile_on(manifest: &Manifest, network: &Network) -> Result<(Templates, String)> {
+/// The covenant id that consensus gave the genesis gap.
+pub(crate) fn genesis_id(gap: &Template, state: &[u8], gap_value: u64, binding: &GenesisBinding) -> Result<RpcHash> {
+    let outpoint = TransactionOutpoint::new(
+        RpcHash::from_bytes(hex::decode32(&binding.authorizing_outpoint.transaction_id)?),
+        binding.authorizing_outpoint.index,
+    );
+    let output = TransactionOutput::new(gap_value, ScriptPublicKey::from_vec(0, gap.p2sh_spk(state)?));
+    Ok(covenant_id(outpoint, [(binding.output_index, &output)].into_iter()))
+}
+
+/// Step 1: the contracts compile to the published bytecode.
+pub fn check_compile(manifest: &Manifest, network: &Network) -> Result<(Templates, String)> {
     ensure!(manifest.network == network.name, "the API serves a {} deployment, not {}", manifest.network, network.name);
     let t = compile::compile(&manifest.params)?;
-    for (what, ours, abi, pinned) in [
-        ("DotkGap", &t.gap, &manifest.gap_abi, &manifest.gap_template_hash),
-        ("DotkDeed", &t.deed, &manifest.deed_abi, &manifest.deed_template_hash),
-    ] {
-        let theirs = published(abi, what)?;
-        ensure!(
-            *ours == theirs,
-            "{what} compiles to {} bytes with template hash {}, but the deployment publishes {} bytes with template hash {}",
-            ours.bytecode.len(),
-            hex::encode(&ours.template_hash()),
-            theirs.bytecode.len(),
-            hex::encode(&theirs.template_hash())
-        );
-        let hash = hex::encode(&ours.template_hash());
-        ensure!(hash == *pinned, "{what} template hash is {hash}, but the deployment pins {pinned}");
-    }
+    let gap = check_template("DotkGap", &t.gap, &manifest.gap_abi, &manifest.gap_template_hash)?;
+    let deed = check_template("DotkDeed", &t.deed, &manifest.deed_abi, &manifest.deed_template_hash)?;
     let detail = format!(
-        "both contracts compile to the deployed bytecode\n  DotkGap  template hash {} ({} bytes)\n  DotkDeed template hash {} ({} bytes)",
-        hex::encode(&t.gap.template_hash()),
+        "both contracts compile to the deployed bytecode\n  DotkGap  template hash {gap} ({} bytes)\n  DotkDeed template hash {deed} ({} bytes)",
         t.gap.bytecode.len(),
-        hex::encode(&t.deed.template_hash()),
         t.deed.bytecode.len()
     );
     Ok((t, detail))
 }
 
 /// Step 2: the genesis gap built from the compiled bytecode gives the pinned covenant id.
-pub fn check_genesis(manifest: &Manifest, t: &Templates) -> Result<(RpcHash, String)> {
-    check_genesis_on(manifest, t, &MAINNET)
-}
-
-pub fn check_genesis_on(manifest: &Manifest, t: &Templates, network: &Network) -> Result<(RpcHash, String)> {
+pub fn check_genesis(manifest: &Manifest, t: &Templates, network: &Network) -> Result<(RpcHash, String)> {
     let pinned = network.registry_covenant_id;
     let binding = &manifest.genesis_binding;
-    let spk = t.gap.p2sh_spk(&state::gap_state(&KEY_MIN, &KEY_MAX))?;
-    let outpoint = TransactionOutpoint::new(
-        RpcHash::from_bytes(hex::decode32(&binding.authorizing_outpoint.transaction_id)?),
-        binding.authorizing_outpoint.index,
-    );
-    let output = TransactionOutput::new(manifest.params.gap_value, ScriptPublicKey::from_vec(0, spk));
-    let id = covenant_id(outpoint, [(binding.output_index, &output)].into_iter());
+    let id = genesis_id(&t.gap, &state::gap_state(&KEY_MIN, &KEY_MAX), manifest.params.gap_value, binding)?;
     ensure!(id.to_string() == pinned, "the genesis gap gives covenant id {id}, but the {} registry's id is {pinned}", network.name);
     ensure!(
         manifest.registry_covenant_id == pinned,
@@ -109,11 +118,7 @@ pub fn check_genesis_on(manifest: &Manifest, t: &Templates, network: &Network) -
     Ok((id, detail))
 }
 
-fn p2sh_address(template: &Template, state: &[u8]) -> Result<Address> {
-    p2sh_address_on(template, state, Prefix::Mainnet)
-}
-
-pub fn p2sh_address_on(template: &Template, state: &[u8], prefix: Prefix) -> Result<Address> {
+pub fn p2sh_address(template: &Template, state: &[u8], prefix: Prefix) -> Result<Address> {
     let spk = template.p2sh_spk(state)?;
     Ok(Address::new(prefix, Version::ScriptHash, &spk[2..34]))
 }
@@ -126,21 +131,44 @@ pub struct Probe {
     pub deeds: Vec<(String, Address)>,
     pub pending: usize,
     pub owner_unknown: usize,
+    /// The root and the leaf count of the completed migration, which every gap of a successor
+    /// registry holds.
+    pub migration: Option<([u8; 32], u64)>,
 }
 
-pub fn probe(snapshot: &Snapshot, t: &Templates, id: RpcHash) -> Result<Probe> {
+pub fn probe(snapshot: &Snapshot, t: &Templates, id: RpcHash, prefix: Prefix) -> Result<Probe> {
     ensure!(
         snapshot.registry_covenant_id == id.to_string(),
         "the snapshot is of covenant id {}, not {id}",
         snapshot.registry_covenant_id
     );
-    let mut keys = Vec::with_capacity(snapshot.deeds.len());
-    let mut deeds = Vec::with_capacity(snapshot.deeds.len());
+    let gaps = partition(&snapshot.deeds)?;
+    let gaps = gaps.iter().map(|(lo, hi)| p2sh_address(&t.gap, &state::gap_state(lo, hi), prefix)).collect::<Result<_>>()?;
+    probe_deeds(&snapshot.deeds, gaps, &t.deed, prefix)
+}
+
+/// The bounds of every gap between the deeds' keys, in key order.
+pub(crate) fn partition(deeds: &[Deed]) -> Result<Vec<([u8; 32], [u8; 32])>> {
+    let mut keys = deeds.iter().map(|d| hex::decode32(&d.key)).collect::<Result<Vec<_>>>()?;
+    // A repeated key or a keyspace bound would derive an empty gap.
+    keys.sort_unstable();
+    ensure!(keys.windows(2).all(|w| w[0] < w[1]), "the snapshot lists a key twice");
+    ensure!(
+        keys.first().is_none_or(|k| *k > KEY_MIN) && keys.last().is_none_or(|k| *k < KEY_MAX),
+        "the snapshot lists a keyspace bound as a key"
+    );
+    let los = std::iter::once(KEY_MIN).chain(keys.iter().copied());
+    let his = keys.iter().copied().chain(std::iter::once(KEY_MAX));
+    Ok(los.zip(his).collect())
+}
+
+/// A probe for `gaps` and the claimed state of every deed. Both registries lay out a deed alike.
+pub(crate) fn probe_deeds(claimed: &[Deed], gaps: Vec<Address>, template: &Template, prefix: Prefix) -> Result<Probe> {
+    let mut deeds = Vec::with_capacity(claimed.len());
     let mut pending = 0;
     let mut owner_unknown = 0;
-    for deed in &snapshot.deeds {
+    for deed in claimed {
         let key = hex::decode32(&deed.key)?;
-        keys.push(key);
         let (label, state) = match deed.kind {
             KIND_ACTIVE => {
                 let name = deed.name.as_deref().ok_or_else(|| anyhow!("active deed {} has no name", deed.key))?;
@@ -166,23 +194,9 @@ pub fn probe(snapshot: &Snapshot, t: &Templates, id: RpcHash) -> Result<Probe> {
             }
             other => bail!("deed {} has unknown kind {other}", deed.key),
         };
-        deeds.push((label, p2sh_address(&t.deed, &state)?));
+        deeds.push((label, p2sh_address(template, &state, prefix)?));
     }
-    // A repeated key or a keyspace bound would derive an empty gap.
-    keys.sort_unstable();
-    ensure!(keys.windows(2).all(|w| w[0] < w[1]), "the snapshot lists a key twice");
-    ensure!(
-        keys.first().is_none_or(|k| *k > KEY_MIN) && keys.last().is_none_or(|k| *k < KEY_MAX),
-        "the snapshot lists a keyspace bound as a key"
-    );
-    let mut gaps = Vec::with_capacity(keys.len() + 1);
-    let mut lo = KEY_MIN;
-    for key in &keys {
-        gaps.push(p2sh_address(&t.gap, &state::gap_state(&lo, key))?);
-        lo = *key;
-    }
-    gaps.push(p2sh_address(&t.gap, &state::gap_state(&lo, &KEY_MAX))?);
-    Ok(Probe { keys: keys.len(), gaps, deeds, pending, owner_unknown })
+    Ok(Probe { keys: claimed.len(), gaps, deeds, pending, owner_unknown, migration: None })
 }
 
 /// The addresses among a node's UTXO entries that hold a UTXO carrying `id`. An entry without its
@@ -212,10 +226,16 @@ impl Probe {
         let missing = self.missing_gaps(found);
         ensure!(
             missing == 0,
-            "{missing} of {} gaps that the snapshot implies hold no registry UTXO, so the snapshot's keys are not the registered keys",
-            self.gaps.len()
+            "{missing} of {} gaps that the snapshot implies hold no registry UTXO, so the snapshot's {} are not the registry's",
+            self.gaps.len(),
+            if self.migration.is_some() { "keys or migration root" } else { "keys" }
         );
-        Ok(format!("all {} gaps exist on chain, so the keyspace holds exactly {} registered keys", self.gaps.len(), self.keys))
+        let mut detail =
+            format!("all {} gaps exist on chain, so the keyspace holds exactly {} registered keys", self.gaps.len(), self.keys);
+        if let Some((root, count)) = &self.migration {
+            detail.push_str(&format!("\n  every gap holds the complete migration of {count} names, root {}", hex::encode(root)));
+        }
+        Ok(detail)
     }
 
     /// Step 4: every deed exists with its claimed state. An owner-unknown deed proves no owner,

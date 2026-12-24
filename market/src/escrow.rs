@@ -3,7 +3,7 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use dotk_registry::compile::Template;
 use dotk_registry::state::{self, STATUS_ACTIVE};
-use dotk_registry::verify::p2sh_address_on;
+use dotk_registry::verify::p2sh_address;
 use kaspa_addresses::{Address, Prefix, Version as AddressVersion};
 use silverscript_lang::ast::Expr;
 use silverscript_lang::compiler::{CompileOptions, compile_contract};
@@ -142,7 +142,8 @@ pub fn dotk_venue(network: &str, devfund_spk: &str, prefix: Prefix) -> Result<St
         (34, Some(0x20), Some(0xac)) => (SCHNORR, key(1..33)?),
         (35, Some(0x21), Some(0xab)) if spk[1] == 0x02 => (ECDSA_EVEN, key(2..34)?),
         (35, Some(0x21), Some(0xab)) if spk[1] == 0x03 => (ECDSA_ODD, key(2..34)?),
-        _ => bail!("the devfund script {devfund_spk} pays no key"),
+        (35, Some(0xaa), Some(0x87)) if spk[1] == 0x20 => (SCRIPT_HASH, key(2..34)?),
+        _ => bail!("the devfund script {devfund_spk} pays no address"),
     };
     Ok(owner_address(scheme, &key, prefix)?.to_string())
 }
@@ -494,7 +495,7 @@ pub fn escrow_address(e: &Escrow, prefix: Prefix) -> Address {
 /// The address of the name's deed while the escrow owns it.
 pub fn deed_address(r: &Registry, l: &Listing, e: &Escrow, prefix: Prefix) -> Result<Address> {
     let name = state::padded_name(&l.name).ok_or_else(|| anyhow!("the name {:?} is not 1 to 32 bytes", l.name))?;
-    p2sh_address_on(&r.deed, &state::deed_state(STATUS_ACTIVE, &l.key(), SCRIPT_HASH, &e.owner_hash, &name), prefix)
+    p2sh_address(&r.deed, &state::deed_state(STATUS_ACTIVE, &l.key(), SCRIPT_HASH, &e.owner_hash, &name), prefix)
 }
 
 /// The address that pays a party: the seller's payout, or the listing venue's share.

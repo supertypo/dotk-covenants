@@ -1,11 +1,11 @@
-//! The real mainnet answer proves, and every tampered or wrong answer fails.
+//! The real answer of the old mainnet registry proves, and every tampered or wrong answer fails.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use dotk_registry::api::{Deed, GenesisBinding, KIND_ACTIVE, KIND_OWNER_UNKNOWN, KIND_PENDING, Manifest, Outpoint, Params, Snapshot};
 use dotk_registry::compile::{self, Templates};
-use dotk_registry::verify::{self, REGISTRY_COVENANT_ID, TESTNET_10};
+use dotk_registry::verify::{self, MAINNET, REGISTRY_COVENANT_ID, TESTNET_10};
 use dotk_registry::{hex, state};
 use kaspa_addresses::Address;
 use kaspa_rpc_core::RpcHash;
@@ -73,12 +73,13 @@ fn snapshot() -> Snapshot {
     Snapshot {
         registry_covenant_id: REGISTRY_COVENANT_ID.to_string(),
         deeds: vec![active("alice", 1), active("bob", 2), pending("eve", 3)],
+        successor: None,
     }
 }
 
 /// What the node holds for the true registry: every gap and every deed.
 fn chain() -> HashSet<Address> {
-    let p = verify::probe(&snapshot(), &TEMPLATES, id()).unwrap();
+    let p = verify::probe(&snapshot(), &TEMPLATES, id(), MAINNET.prefix).unwrap();
     p.gaps.into_iter().chain(p.deeds.into_iter().map(|(_, a)| a)).collect()
 }
 
@@ -91,12 +92,12 @@ fn by_key(s: &Snapshot) -> (usize, usize) {
 
 /// Steps 1 and 2.
 fn proves_deployment(m: &Manifest) -> bool {
-    verify::check_compile(m).and_then(|(t, _)| verify::check_genesis(m, &t)).is_ok()
+    verify::check_compile(m, &MAINNET).and_then(|(t, _)| verify::check_genesis(m, &t, &MAINNET)).is_ok()
 }
 
 /// Steps 3 and 4.
 fn proves_registry(s: &Snapshot, node: &HashSet<Address>) -> bool {
-    let Ok(p) = verify::probe(s, &TEMPLATES, id()) else { return false };
+    let Ok(p) = verify::probe(s, &TEMPLATES, id(), MAINNET.prefix) else { return false };
     p.check_gaps(node).is_ok() && p.check_deeds(node).is_ok()
 }
 
@@ -126,10 +127,10 @@ fn a_tampered_manifest_fails() {
 #[test]
 fn the_mainnet_deployment_fails_under_another_networks_pin() {
     let m = manifest();
-    assert!(verify::check_compile_on(&m, &TESTNET_10).is_err(), "a mainnet manifest compiled as testnet-10");
+    assert!(verify::check_compile(&m, &TESTNET_10).is_err(), "a mainnet manifest compiled as testnet-10");
     let renamed = Manifest { network: TESTNET_10.name.to_string(), ..manifest() };
-    let (t, _) = verify::check_compile_on(&renamed, &TESTNET_10).unwrap();
-    assert!(verify::check_genesis_on(&renamed, &t, &TESTNET_10).is_err(), "the mainnet genesis gave the testnet-10 covenant id");
+    let (t, _) = verify::check_compile(&renamed, &TESTNET_10).unwrap();
+    assert!(verify::check_genesis(&renamed, &t, &TESTNET_10).is_err(), "the mainnet genesis gave the testnet-10 covenant id");
 }
 
 #[test]

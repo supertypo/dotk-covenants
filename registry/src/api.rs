@@ -50,6 +50,27 @@ pub struct Outpoint {
 pub struct Snapshot {
     pub registry_covenant_id: String,
     pub deeds: Vec<Deed>,
+    /// The fields above describe the old registry, also after the switch to its successor.
+    #[serde(default)]
+    pub successor: Option<SuccessorSnapshot>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuccessorSnapshot {
+    pub registry_covenant_id: String,
+    pub gaps: Vec<SuccessorGap>,
+    pub deeds: Vec<Deed>,
+}
+
+/// `root` and `count` describe the migration list, and `next` is the next leaf to migrate.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SuccessorGap {
+    pub lo: String,
+    pub hi: String,
+    pub root: String,
+    pub count: u64,
+    pub next: u64,
 }
 
 pub const KIND_ACTIVE: u8 = 0;
@@ -76,7 +97,8 @@ async fn get<T: serde::de::DeserializeOwned>(http: &reqwest::Client, url: &str) 
     res.json().await.with_context(|| format!("reading the answer of GET {url}"))
 }
 
-pub async fn manifest(http: &reqwest::Client, api: &str) -> Result<Manifest> {
+/// The manifest as JSON, because the two registries have manifests of different shapes.
+pub async fn genesis(http: &reqwest::Client, api: &str) -> Result<serde_json::Value> {
     get(http, &format!("{api}/genesis")).await
 }
 

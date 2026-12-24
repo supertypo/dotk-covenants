@@ -1,15 +1,16 @@
 # The dotk market escrow
 
-The sale escrow of the dotk market, which sells `.k` names of the [dotk.name](https://dotk.name)
-registry on Kaspa, and a verifier that proves the listings that the market serves.
+This is the sale escrow of the dotk market. The market sells `.k` names of the
+[dotk.name](https://dotk.name) registry on Kaspa. A verifier proves the listings that the market
+serves.
 
 `sil/dotk_listing.v3.sil` holds one listed name until a buyer pays the price, the seller cancels,
 or the listing's window passes. `sil/dotk_listing.v3.json` is the source compiled. Every new
 listing runs this template with its own terms in the state. [GUIDE.md](GUIDE.md) tells a venue how
 to open listings, and how to buy, cancel and expire them.
 
-The market also serves open listings of the older escrow versions 1 and 2. Their sources and
-templates are `sil/dotk_listing.v1.sil`, `sil/dotk_listing.v1.json`, `sil/dotk_listing.v2.sil`
+The older escrow versions 1 and 2 exist on the registry before the current one, and the market no
+longer serves them. Their sources and templates are `sil/dotk_listing.v1.sil`, `sil/dotk_listing.v1.json`, `sil/dotk_listing.v2.sil`
 and `sil/dotk_listing.v2.json`. Each listing runs the template of its own version.
 
 ## Verify the listings
@@ -26,7 +27,9 @@ The verifier builds on the registry verifier in [`../registry`](../registry), so
 whole repository. It proves four facts:
 
 1. The registry runs on its contracts, as `../registry` proves it. This gives the registry's
-   covenant id and its deed template, which every escrow state names.
+   covenant id and its deed template, which every escrow state names. `../registry` pins the
+   covenant id of each network's registry, and of the old registry that it replaces. A deed of the
+   new registry lists under version 3 alone.
 2. Each escrow source, of versions 1, 2 and 3, compiles to its published template. This
    repository pins the template hash of each version.
 3. The terms of every listing rebuild to the escrow of its version. The terms are ones that a buy
@@ -47,7 +50,8 @@ and the node.
 The proof covers the listings that the market serves. It cannot show that the market serves every
 listing on chain. The verifier does not read the listing transaction's payload. The escrow's hash
 commits to the terms, so the deed in that escrow proves them without it. Before each step, the verifier explains the check and waits for a key press.
-Its exit code is 0 for proven listings, 1 for a failed step, and 2 for a run that did not finish.
+Its exit code is 0 for proven listings, 1 for a failed step or an unknown registry, and 2 for a run
+that did not finish. It is 3 if the API serves a new registry and `../registry` pins none yet.
 
 | Option | Effect |
 |---|---|
@@ -58,6 +62,6 @@ Its exit code is 0 for proven listings, 1 for a failed step, and 2 for a run tha
 | `--market <url>` | Read the listings from this API, by default `https://market-api.dotk.name/v1` |
 | `-q` | Print only the name and result of each check |
 
-`cargo test` shows that each published artifact is its source compiled, that the state encoder
-writes what the compiler writes, and that every tampered or wrong answer from the API or the node
+`cargo test` shows that each published artifact is its source compiled. It also shows that the
+state encoder writes what the compiler writes. A tampered or wrong answer from the API or the node
 fails the proof.

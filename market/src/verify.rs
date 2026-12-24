@@ -12,11 +12,11 @@ use crate::escrow::{self, Listing, RESERVE_INDEX, Registry, Templates, VERSIONS,
 
 /// Step 1: the registry runs on its contracts, which gives the deed template.
 pub fn check_registry(manifest: &Manifest, network: &Network) -> Result<(Registry, String)> {
-    let (t, _) = registry::check_compile_on(manifest, network)?;
-    let (id, _) = registry::check_genesis_on(manifest, &t, network)?;
+    let (t, _) = registry::check_compile(manifest, network)?;
+    let (id, _) = registry::check_genesis(manifest, &t, network)?;
     let deed_hash = hex::encode(&t.deed.template_hash());
     let detail =
-        format!("the {} registry runs on its contracts\n  covenant id {id}\n  DotkDeed template hash {deed_hash}", network.name);
+        format!("the old {} registry runs on its contracts\n  covenant id {id}\n  DotkDeed template hash {deed_hash}", network.name);
     let dotk_venue = escrow::dotk_venue(network.name, &manifest.params.devfund_spk, network.prefix)?;
     Ok((Registry { covenant_id: id.as_bytes(), deed: t.deed, dotk_venue }, detail))
 }
@@ -99,7 +99,14 @@ pub fn rebuild(l: &api::Listing, t: &Templates, r: &Registry, network: &Network)
     let terms = terms(l)?;
     terms.check_terms()?;
     equal("the key", &l.key, &hex::encode(&terms.key()))?;
-    equal("the registry covenant id", &l.registry_covenant_id, network.registry_covenant_id)?;
+    let registry_covenant_id = hex::encode(&r.covenant_id);
+    equal("the registry covenant id", &l.registry_covenant_id, &registry_covenant_id)?;
+    // Step 1 proved the network's registry or its successor, whose deeds list under v3 alone.
+    ensure!(
+        registry_covenant_id == network.registry_covenant_id || terms.version == Version::V3,
+        "a deed of the successor registry lists under v3 alone, not {}",
+        terms.version
+    );
     let e = escrow::escrow(t, &terms, r)?;
     equal("the owner hash", &l.owner_hash, &hex::encode(&e.owner_hash))?;
     let escrow_address = escrow::escrow_address(&e, network.prefix);
